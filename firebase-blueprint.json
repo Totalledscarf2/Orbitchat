@@ -1,0 +1,194 @@
+{
+  "entities": {
+    "OrbitUserProfile": {
+      "title": "OrbitUserProfile",
+      "description": "Authenticated ORBIT user profile, active aesthetic selection, and server-enforced Tavily search token balance.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "orbitHandle": { "type": "string", "description": "ORBIT ID handle" },
+        "activeAestheticId": { "type": "string", "description": "Currently active Atelier aesthetic package ID" },
+        "searchTokensRemaining": { "type": "integer", "description": "Remaining Tavily search tokens" },
+        "totalSearchesUsed": { "type": "integer", "description": "Cumulative Tavily searches executed" },
+        "preferredModelId": { "type": "string", "description": "Preferred AI model ID in Intelligence" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "displayName", "orbitHandle", "activeAestheticId", "searchTokensRemaining", "totalSearchesUsed", "preferredModelId", "createdAt", "updatedAt"]
+    },
+    "IntelligenceConversation": {
+      "title": "IntelligenceConversation",
+      "description": "Multi-model conversation thread in Intelligence.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "modelId": { "type": "string" },
+        "modelName": { "type": "string" },
+        "provider": { "type": "string", "enum": ["openrouter", "firebase_ai"] },
+        "temperature": { "type": "number" },
+        "maxTokens": { "type": "integer" },
+        "lastMessagePreview": { "type": "string" },
+        "messageCount": { "type": "integer" },
+        "totalTokensUsed": { "type": "integer" },
+        "estimatedCostUsd": { "type": "number" },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "modelId", "modelName", "provider", "temperature", "maxTokens", "lastMessagePreview", "messageCount", "totalTokensUsed", "estimatedCostUsd", "pinned", "createdAt", "updatedAt"]
+    },
+    "IntelligenceMessage": {
+      "title": "IntelligenceMessage",
+      "description": "Message inside an Intelligence conversation with optional Tavily search metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "assistant", "system"] },
+        "content": { "type": "string" },
+        "modelId": { "type": "string" },
+        "searchMode": { "type": "string", "enum": ["none", "busca", "exhaustivo", "investigacion", "auto"] },
+        "searchTokensSpent": { "type": "integer" },
+        "sourcesJson": { "type": "string" },
+        "hasAttachment": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "content", "modelId", "searchMode", "searchTokensSpent", "sourcesJson", "hasAttachment", "createdAt", "updatedAt"]
+    },
+    "SearchTokenLog": {
+      "title": "SearchTokenLog",
+      "description": "Audit ledger entry for Tavily search executions and token deductions.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "query": { "type": "string" },
+        "mode": { "type": "string", "enum": ["busca", "exhaustivo", "investigacion", "auto"] },
+        "tokensCharged": { "type": "integer" },
+        "status": { "type": "string", "enum": ["completed", "failed_no_charge"] },
+        "resultCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "query", "mode", "tokensCharged", "status", "resultCount", "createdAt", "updatedAt"]
+    },
+    "AtelierAestheticDoc": {
+      "title": "AtelierAestheticDoc",
+      "description": "User-created, researched, or saved declarative aesthetic package in Atelier.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "originSummary": { "type": "string" },
+        "visualPhilosophy": { "type": "string" },
+        "sourceAttribution": { "type": "string" },
+        "packagePayloadJson": { "type": "string" },
+        "installed": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "favorite": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "subtitle", "originSummary", "visualPhilosophy", "sourceAttribution", "packagePayloadJson", "installed", "published", "favorite", "createdAt", "updatedAt"]
+    },
+    "SingulusIdentity": {
+      "title": "SingulusIdentity",
+      "description": "Artificial identity persona created in Singulus.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "archetype": { "type": "string" },
+        "bio": { "type": "string" },
+        "backstory": { "type": "string" },
+        "traits": { "type": "array" },
+        "temperament": { "type": "string" },
+        "humorStyle": { "type": "string" },
+        "values": { "type": "string" },
+        "interests": { "type": "string" },
+        "communicationStyle": { "type": "string" },
+        "vocabularyStyle": { "type": "string" },
+        "language": { "type": "string" },
+        "goals": { "type": "string" },
+        "relationships": { "type": "string" },
+        "boundaries": { "type": "string" },
+        "appearanceDescription": { "type": "string" },
+        "clothingStyle": { "type": "string" },
+        "hairStyle": { "type": "string" },
+        "facialFeatures": { "type": "string" },
+        "expression": { "type": "string" },
+        "portraitBase64": { "type": "string" },
+        "favorite": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "archetype", "bio", "backstory", "traits", "temperament", "humorStyle", "values", "interests", "communicationStyle", "vocabularyStyle", "language", "goals", "relationships", "boundaries", "appearanceDescription", "clothingStyle", "hairStyle", "facialFeatures", "expression", "portraitBase64", "favorite", "createdAt", "updatedAt"]
+    },
+    "SingulusMemory": {
+      "title": "SingulusMemory",
+      "description": "Isolated memory or conversation turn belonging exclusively to one Singulus identity.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "identityId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["memory", "chat_user", "chat_persona"] },
+        "content": { "type": "string" },
+        "importance": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "identityId", "kind", "content", "importance", "createdAt", "updatedAt"]
+    },
+    "OrbitCollectionItem": {
+      "title": "OrbitCollectionItem",
+      "description": "Shared bookmark or favorite item across ORBIT's four pillars.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "pillar": { "type": "string", "enum": ["intelligence", "atelier", "music", "singulus"] },
+        "refId": { "type": "string" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "pillar", "refId", "title", "subtitle", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/OrbitUserProfile" },
+      "description": "ORBIT ID user profile and server-guarded search token wallet."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/IntelligenceConversation" },
+      "description": "Multi-model Intelligence conversations."
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/IntelligenceMessage" },
+      "description": "Messages within a specific Intelligence conversation."
+    },
+    "/users/{userId}/search_logs/{logId}": {
+      "schema": { "$ref": "#/entities/SearchTokenLog" },
+      "description": "Audit trail of Tavily search executions."
+    },
+    "/users/{userId}/aesthetics/{aestheticId}": {
+      "schema": { "$ref": "#/entities/AtelierAestheticDoc" },
+      "description": "Saved and custom Atelier aesthetic packages."
+    },
+    "/users/{userId}/identities/{identityId}": {
+      "schema": { "$ref": "#/entities/SingulusIdentity" },
+      "description": "Singulus artificial identities."
+    },
+    "/users/{userId}/identities/{identityId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/SingulusMemory" },
+      "description": "Isolated memory and interaction log per Singulus identity."
+    },
+    "/users/{userId}/collections/{itemId}": {
+      "schema": { "$ref": "#/entities/OrbitCollectionItem" },
+      "description": "Shared cross-pillar collections and favorites."
+    }
+  }
+}

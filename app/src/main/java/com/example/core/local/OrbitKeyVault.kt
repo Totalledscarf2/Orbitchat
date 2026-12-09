@@ -1,0 +1,192 @@
+package com.example.core.local
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.nio.charset.StandardCharsets
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+enum class OrbitKeySlot(val storageKey: String, val label: String) {
+    GEMINI("enc_gemini_api_key", "Gemini API Key"),
+    OPENROUTER("enc_openrouter_api_key", "OpenRouter API Key"),
+    TAVILY("enc_tavily_api_key", "Tavily API Key"),
+    SPOTIFY_CLIENT_ID("enc_spotify_client_id", "Spotify Client ID")
+}
+
+data class OrbitKeysSnapshot(
+    val geminiConfigured: Boolean = false,
+    val geminiMasked: String = "",
+    val openRouterConfigured: Boolean = false,
+    val openRouterMasked: String = "",
+    val tavilyConfigured: Boolean = false,
+    val tavilyMasked: String = "",
+    val spotifyConfigured: Boolean = false,
+    val spotifyMasked: String = ""
+)
+
+class OrbitKeyVault(context: Context) {
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    @Volatile
+    private var geminiCache: String = ""
+
+    @Volatile
+    private var openRouterCache: String = ""
+
+    @Volatile
+    private var tavilyCache: String = ""
+
+    @Volatile
+    private var spotifyCache: String = ""
+
+    private val _snapshot = MutableStateFlow(OrbitKeysSnapshot())
+    val snapshot: StateFlow<OrbitKeysSnapshot> = _snapshot.asStateFlow()
+
+    init {
+        geminiCache = readDecrypted(OrbitKeySlot.GEMINI)
+        openRouterCache = readDecrypted(OrbitKeySlot.OPENROUTER)
+        tavilyCache = readDecrypted(OrbitKeySlot.TAVILY)
+        spotifyCache = readDecrypted(OrbitKeySlot.SPOTIFY_CLIENT_ID)
+        publishSnapshot()
+    }
+
+    fun getGeminiApiKey(): String = geminiCache
+    fun getOpenRouterApiKey(): String = openRouterCache
+    fun getTavilyApiKey(): String = tavilyCache
+    fun getSpotifyClientId(): String = spotifyCache
+
+    fun saveKey(slot: OrbitKeySlot, rawValue: String) {
+        val clean = sanitizeInput(rawValue)
+        if (clean.isBlank()) {
+            clearKey(slot)
+            return
+        }
+        val encrypted = encryptValue(clean)
+        prefs.edit().putString(slot.storageKey, encrypted).apply()
+        when (slot) {
+            OrbitKeySlot.GEMINI -> geminiCache = clean
+            OrbitKeySlot.OPENROUTER -> openRouterCache = clean
+            OrbitKeySlot.TAVILY -> tavilyCache = clean
+            OrbitKeySlot.SPOTIFY_CLIENT_ID -> spotifyCache = clean
+        }
+        publishSnapshot()
+    }
+
+    fun clearKey(slot: OrbitKeySlot) {
+        prefs.edit().remove(slot.storageKey).apply()
+        when (slot) {
+            OrbitKeySlot.GEMINI -> geminiCache = ""
+            OrbitKeySlot.OPENROUTER -> openRouterCache = ""
+            OrbitKeySlot.TAVILY -> tavilyCache = ""
+            OrbitKeySlot.SPOTIFY_CLIENT_ID -> spotifyCache = ""
+        }
+        publishSnapshot()
+    }
+
+    fun clearAll() {
+        prefs.edit()
+            .remove(OrbitKeySlot.GEMINI.storageKey)
+            .remove(OrbitKeySlot.OPENROUTER.storageKey)
+            .remove(OrbitKeySlot.TAVILY.storageKey)
+            .remove(OrbitKeySlot.SPOTIFY_CLIENT_ID.storageKey)
+            .apply()
+        geminiCache = ""
+        openRouterCache = ""
+        tavilyCache = ""
+        spotifyCache = ""
+        publishSnapshot()
+    }
+
+    private fun publishSnapshot() {
+        _snapshot.value = OrbitKeysSnapshot(
+            geminiConfigured = geminiCache.isNotBlank(),
+            geminiMasked = maskSecret(geminiCache),
+            openRouterConfigured = openRouterCache.isNotBlank(),
+            openRouterMasked = maskSecret(openRouterCache),
+            tavilyConfigured = tavilyCache.isNotBlank(),
+            tavilyMasked = maskSecret(tavilyCache),
+            spotifyConfigured = spotifyCache.isNotBlank(),
+            spotifyMasked = maskSecret(spotifyCache)
+        )
+    }
+
+    private fun readDecrypted(slot: OrbitKeySlot): String {
+        val payload = prefs.getString(slot.storageKey, null)?.takeIf { it.isNotBlank() } ?: return ""
+        return runCatching { decryptValue(payload) }.getOrDefault("")
+    }
+
+    private fun encryptValue(plainText: String): String {
+        val key = getOrCreateAesKey()
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
+        val cipherBytes = cipher.doFinal(plainText.toByteArray(StandardCharsets.UTF_8))
+        val ivB64 = Base64.encodeToString(iv, Base64.NO_WRAP)
+        val dataB64 = Base64.encodeToString(cipherBytes, Base64.NO_WRAP)
+        return "$ivB64:$dataB64"
+    }
+
+    private fun decryptValue(payload: String): String {
+        val parts = payload.split(":", limit = 2)
+        if (parts.size != 2) return ""
+        val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+        val cipherBytes = Base64.decode(parts[1], Base64.NO_WRAP)
+        val key = getOrCreateAesKey()
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+        val plainBytes = cipher.doFinal(cipherBytes)
+        return String(plainBytes, StandardCharsets.UTF_8)
+    }
+
+    private fun getOrCreateAesKey(): SecretKey {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        generator.init(spec)
+        return generator.generateKey()
+    }
+
+    private fun sanitizeInput(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("YOUR_", ignoreCase = true)) return ""
+        return trimmed
+    }
+
+    private fun maskSecret(value: String): String {
+        if (value.isBlank()) return ""
+        return if (value.length >= 10) {
+            "${value.take(4)}••••${value.takeLast(4)}"
+        } else if (value.length >= 5) {
+            "••••${value.takeLast(4)}"
+        } else {
+            "••••"
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "orbit_encrypted_keys_vault"
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val KEY_ALIAS = "orbit_user_api_keys_v1"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val GCM_TAG_BITS = 128
+    }
+}

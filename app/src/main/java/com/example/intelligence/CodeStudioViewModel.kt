@@ -1,0 +1,625 @@
+package com.example.intelligence
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.atelier.AestheticPackage
+import com.example.core.OrbitContainer
+import com.example.core.ai.SmartMemoryEngine
+import com.example.core.local.OrbitCodeApp
+import com.example.core.local.OrbitCodeAppVersion
+import com.example.core.network.AiModelDescriptor
+import com.example.core.network.SecretsConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class CodeStudioUiState(
+    val selectedAppId: String? = null,
+    val workspaceTab: Int = 0, // 0=Preview, 1=Code, 2=Versions
+    val selectedModel: AiModelDescriptor = builtInGeminiModels.first(),
+    val inheritActiveAesthetic: Boolean = true,
+    val isGenerating: Boolean = false,
+    val streamingRawOutput: String = "",
+    val generationStage: String? = null,
+    val consoleErrors: List<String> = emptyList(),
+    val previewReloadNonce: Int = 0,
+    val errorMessage: String? = null,
+    val statusMessage: String? = null
+)
+
+class CodeStudioViewModel(
+    private val container: OrbitContainer
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(CodeStudioUiState())
+    val uiState: StateFlow<CodeStudioUiState> = _uiState.asStateFlow()
+
+    val savedApps: StateFlow<List<OrbitCodeApp>> = container.codeAppsStore.appsFlow
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val catalogModels: StateFlow<List<AiModelDescriptor>> =
+        container.localDb.aiModelDao().observeAll()
+            .map { cached ->
+                val openRouterList = cached.map {
+                    AiModelDescriptor(
+                        id = it.id,
+                        name = it.name,
+                        provider = it.provider,
+                        description = it.description,
+                        contextLength = it.contextLength,
+                        promptPricePerMillion = it.promptPricePerMillion,
+                        completionPricePerMillion = it.completionPricePerMillion,
+                        supportsVision = it.supportsVision,
+                        supportsFiles = it.supportsFiles,
+                        supportsTools = it.supportsTools,
+                        modalityLabel = it.modalityLabel
+                    )
+                }
+                builtInGeminiModels + openRouterList
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), builtInGeminiModels)
+
+    fun selectModel(model: AiModelDescriptor) {
+        _uiState.update { it.copy(selectedModel = model, errorMessage = null) }
+    }
+
+    fun setInheritActiveAesthetic(inherit: Boolean) {
+        _uiState.update { it.copy(inheritActiveAesthetic = inherit) }
+    }
+
+    fun setWorkspaceTab(tab: Int) {
+        _uiState.update { it.copy(workspaceTab = tab.coerceIn(0, 2)) }
+    }
+
+    fun openApp(appId: String, initialTab: Int = 0) {
+        _uiState.update {
+            it.copy(
+                selectedAppId = appId,
+                workspaceTab = initialTab.coerceIn(0, 2),
+                consoleErrors = emptyList(),
+                errorMessage = null,
+                statusMessage = null
+            )
+        }
+    }
+
+    fun closeWorkspaceToMyApps() {
+        _uiState.update {
+            it.copy(
+                selectedAppId = null,
+                workspaceTab = 0,
+                consoleErrors = emptyList(),
+                errorMessage = null
+            )
+        }
+    }
+
+    fun reloadPreview() {
+        _uiState.update {
+            it.copy(
+                consoleErrors = emptyList(),
+                previewReloadNonce = it.previewReloadNonce + 1
+            )
+        }
+    }
+
+    fun reportConsoleError(message: String) {
+        val clean = message.trim()
+        if (clean.isBlank()) return
+        _uiState.update { state ->
+            if (clean in state.consoleErrors) state
+            else state.copy(consoleErrors = (state.consoleErrors + clean).takeLast(6))
+        }
+    }
+
+    fun clearNotices() {
+        _uiState.update { it.copy(errorMessage = null, statusMessage = null) }
+    }
+
+    fun createNewApp(rawPrompt: String, activeAesthetic: AestheticPackage) {
+        val prompt = rawPrompt.trim()
+        if (prompt.isBlank() || _uiState.value.isGenerating) return
+
+        val state = _uiState.value
+        val model = state.selectedModel
+        if (model.provider == "openrouter" && !SecretsConfig.isOpenRouterConfigured) {
+            _uiState.update {
+                it.copy(errorMessage = "OpenRouter API Key no configurada. Agrégala en Llaves o cambia a Gemini integrado.")
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isGenerating = true,
+                    streamingRawOutput = "",
+                    generationStage = "Construyendo app con ${model.name}...",
+                    errorMessage = null,
+                    statusMessage = null,
+                    consoleErrors = emptyList()
+                )
+            }
+
+            try {
+                val systemPrompt = buildCodeStudioSystemPrompt(
+                    activeAesthetic = activeAesthetic,
+                    inheritAesthetic = state.inheritActiveAesthetic
+                )
+                val userPrompt = buildString {
+                    appendLine("Crea una aplicación web interactiva completa y funcional para esta solicitud:")
+                    appendLine(prompt)
+                    appendLine()
+                    appendLine("Formato de salida OBLIGATORIO:")
+                    appendLine("TITLE: <título breve de la app en 2 a 5 palabras>")
+                    appendLine("SUMMARY: <resumen breve en 1 línea>")
+                    appendLine("```html")
+                    appendLine("<!DOCTYPE html>...")
+                    appendLine("```")
+                }
+
+                val rawOutput = executeModelGeneration(
+                    model = model,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt
+                )
+
+                val parsed = parseGeneratedAppOutput(
+                    raw = rawOutput,
+                    fallbackTitle = prompt.take(42),
+                    fallbackSummary = "App generada desde cero con ${model.name}."
+                )
+
+                val html = parsed.htmlCode
+                if (html.isBlank()) {
+                    throw IllegalStateException("El modelo no devolvió un documento HTML válido. Intenta describir la app con un poco más de detalle.")
+                }
+
+                val now = System.currentTimeMillis()
+                val newId = "app_${now}_${(100..999).random()}"
+                val v1 = OrbitCodeAppVersion(
+                    versionNumber = 1,
+                    prompt = prompt,
+                    summary = parsed.summary,
+                    htmlCode = html,
+                    timestampMillis = now
+                )
+                val app = OrbitCodeApp(
+                    id = newId,
+                    title = parsed.title,
+                    description = prompt,
+                    htmlCode = html,
+                    modelId = model.id,
+                    modelName = model.name,
+                    aestheticName = if (state.inheritActiveAesthetic) activeAesthetic.name else "Personalizada",
+                    createdAtMillis = now,
+                    updatedAtMillis = now,
+                    versions = listOf(v1)
+                )
+
+                container.codeAppsStore.upsertApp(app)
+                _uiState.update {
+                    it.copy(
+                        isGenerating = false,
+                        streamingRawOutput = "",
+                        generationStage = null,
+                        selectedAppId = newId,
+                        workspaceTab = 0,
+                        consoleErrors = emptyList(),
+                        previewReloadNonce = it.previewReloadNonce + 1,
+                        statusMessage = "\"${app.title}\" creada y lista en vista previa."
+                    )
+                }
+
+                viewModelScope.launch {
+                    SmartMemoryEngine.analyzeAndPersistTurn(
+                        geminiAi = container.geminiAi,
+                        memoryStore = container.memoryStore,
+                        userMessage = prompt,
+                        assistantReply = "App creada: ${app.title}. ${parsed.summary}",
+                        sourceLabel = "Auto · Code Studio"
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isGenerating = false,
+                        generationStage = null,
+                        errorMessage = e.localizedMessage ?: "No se pudo generar la aplicación."
+                    )
+                }
+            }
+        }
+    }
+
+    fun iterateOnActiveApp(rawInstruction: String, activeAesthetic: AestheticPackage) {
+        val instruction = rawInstruction.trim()
+        val appId = _uiState.value.selectedAppId ?: return
+        val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
+        if (instruction.isBlank() || _uiState.value.isGenerating) return
+
+        val state = _uiState.value
+        val model = state.selectedModel
+        if (model.provider == "openrouter" && !SecretsConfig.isOpenRouterConfigured) {
+            _uiState.update {
+                it.copy(errorMessage = "OpenRouter API Key no configurada. Agrégala en Llaves o cambia a Gemini integrado.")
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isGenerating = true,
+                    streamingRawOutput = "",
+                    generationStage = "Aplicando cambio con ${model.name}...",
+                    errorMessage = null,
+                    statusMessage = null,
+                    consoleErrors = emptyList()
+                )
+            }
+
+            try {
+                val systemPrompt = buildCodeStudioSystemPrompt(
+                    activeAesthetic = activeAesthetic,
+                    inheritAesthetic = state.inheritActiveAesthetic
+                )
+                val userPrompt = buildString {
+                    appendLine("Estás mejorando la aplicación existente llamada \"${currentApp.title}\".")
+                    appendLine("Solicitud de modificación o mejora:")
+                    appendLine(instruction)
+                    appendLine()
+                    appendLine("Código actual completo de index.html:")
+                    appendLine("```html")
+                    appendLine(currentApp.htmlCode.take(26_000))
+                    appendLine("```")
+                    appendLine()
+                    appendLine("Devuelve la aplicación COMPLETA actualizada manteniendo todo lo que ya funciona e integrando el cambio pedido.")
+                    appendLine("Formato OBLIGATORIO:")
+                    appendLine("TITLE: ${currentApp.title}")
+                    appendLine("SUMMARY: <qué se cambió o corrigió en 1 línea>")
+                    appendLine("```html")
+                    appendLine("<!DOCTYPE html>...")
+                    appendLine("```")
+                }
+
+                val rawOutput = executeModelGeneration(
+                    model = model,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt
+                )
+
+                val parsed = parseGeneratedAppOutput(
+                    raw = rawOutput,
+                    fallbackTitle = currentApp.title,
+                    fallbackSummary = instruction.take(120)
+                )
+
+                val html = parsed.htmlCode
+                if (html.isBlank()) {
+                    throw IllegalStateException("La respuesta no incluyó el código HTML actualizado.")
+                }
+
+                val now = System.currentTimeMillis()
+                val nextVersionNum = (currentApp.versions.maxOfOrNull { it.versionNumber } ?: 0) + 1
+                val newVersion = OrbitCodeAppVersion(
+                    versionNumber = nextVersionNum,
+                    prompt = instruction,
+                    summary = parsed.summary,
+                    htmlCode = html,
+                    timestampMillis = now
+                )
+                val updated = currentApp.copy(
+                    title = parsed.title.ifBlank { currentApp.title },
+                    htmlCode = html,
+                    modelId = model.id,
+                    modelName = model.name,
+                    updatedAtMillis = now,
+                    versions = (currentApp.versions + newVersion).takeLast(15)
+                )
+
+                container.codeAppsStore.upsertApp(updated)
+                _uiState.update {
+                    it.copy(
+                        isGenerating = false,
+                        streamingRawOutput = "",
+                        generationStage = null,
+                        consoleErrors = emptyList(),
+                        previewReloadNonce = it.previewReloadNonce + 1,
+                        statusMessage = "v$nextVersionNum: ${parsed.summary}"
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isGenerating = false,
+                        generationStage = null,
+                        errorMessage = e.localizedMessage ?: "No se pudo actualizar la aplicación."
+                    )
+                }
+            }
+        }
+    }
+
+    fun fixConsoleErrors(activeAesthetic: AestheticPackage) {
+        val errors = _uiState.value.consoleErrors
+        if (errors.isEmpty()) return
+        val fixPrompt = "Corrige estos errores detectados en la consola de ejecución JavaScript manteniendo intacta la interfaz y funcionalidad:\n" +
+            errors.joinToString("\n") { "- $it" }
+        iterateOnActiveApp(fixPrompt, activeAesthetic)
+    }
+
+    fun updateManualCode(newHtmlCode: String) {
+        val appId = _uiState.value.selectedAppId ?: return
+        val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
+        val clean = newHtmlCode.trim()
+        if (clean.isBlank()) return
+
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val nextVersionNum = (currentApp.versions.maxOfOrNull { it.versionNumber } ?: 0) + 1
+            val vManual = OrbitCodeAppVersion(
+                versionNumber = nextVersionNum,
+                prompt = "Edición manual en editor",
+                summary = "Código editado manualmente",
+                htmlCode = clean,
+                timestampMillis = now
+            )
+            container.codeAppsStore.upsertApp(
+                currentApp.copy(
+                    htmlCode = clean,
+                    updatedAtMillis = now,
+                    versions = (currentApp.versions + vManual).takeLast(15)
+                )
+            )
+            _uiState.update {
+                it.copy(
+                    consoleErrors = emptyList(),
+                    previewReloadNonce = it.previewReloadNonce + 1,
+                    statusMessage = "Cambios manuales guardados en v$nextVersionNum."
+                )
+            }
+        }
+    }
+
+    fun restoreVersion(version: OrbitCodeAppVersion) {
+        val appId = _uiState.value.selectedAppId ?: return
+        val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            container.codeAppsStore.upsertApp(
+                currentApp.copy(
+                    htmlCode = version.htmlCode,
+                    updatedAtMillis = now
+                )
+            )
+            _uiState.update {
+                it.copy(
+                    workspaceTab = 0,
+                    consoleErrors = emptyList(),
+                    previewReloadNonce = it.previewReloadNonce + 1,
+                    statusMessage = "Versión v${version.versionNumber} restaurada en la vista previa."
+                )
+            }
+        }
+    }
+
+    fun renameActiveApp(newTitle: String) {
+        val appId = _uiState.value.selectedAppId ?: return
+        val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
+        val clean = newTitle.trim().take(48)
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            container.codeAppsStore.upsertApp(
+                currentApp.copy(title = clean, updatedAtMillis = System.currentTimeMillis())
+            )
+            _uiState.update { it.copy(statusMessage = "Nombre actualizado a \"$clean\".") }
+        }
+    }
+
+    fun duplicateApp(app: OrbitCodeApp) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val copyApp = app.copy(
+                id = "app_${now}_${(100..999).random()}",
+                title = "${app.title} (Copia)".take(48),
+                createdAtMillis = now,
+                updatedAtMillis = now
+            )
+            container.codeAppsStore.upsertApp(copyApp)
+            _uiState.update { it.copy(statusMessage = "Duplicada en Mis Apps: \"${copyApp.title}\".") }
+        }
+    }
+
+    fun deleteApp(appId: String) {
+        viewModelScope.launch {
+            container.codeAppsStore.deleteApp(appId)
+            _uiState.update { state ->
+                state.copy(
+                    selectedAppId = if (state.selectedAppId == appId) null else state.selectedAppId,
+                    statusMessage = "App eliminada de Mis Apps."
+                )
+            }
+        }
+    }
+
+    fun importHtmlApp(fileName: String, htmlCode: String) {
+        val cleanHtml = htmlCode.trim()
+        if (cleanHtml.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "El archivo seleccionado está vacío.") }
+            return
+        }
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val title = fileName.substringBeforeLast('.').replace('_', ' ').replace('-', ' ').trim()
+                .ifBlank { "App importada" }
+                .take(48)
+            val newId = "app_${now}_${(100..999).random()}"
+            val imported = OrbitCodeApp(
+                id = newId,
+                title = title,
+                description = "Importada desde archivo HTML",
+                htmlCode = cleanHtml,
+                modelId = _uiState.value.selectedModel.id,
+                modelName = "Importada",
+                aestheticName = "Archivo local",
+                createdAtMillis = now,
+                updatedAtMillis = now,
+                versions = listOf(
+                    OrbitCodeAppVersion(
+                        versionNumber = 1,
+                        prompt = "Importación HTML",
+                        summary = "Archivo cargado en Mis Apps",
+                        htmlCode = cleanHtml,
+                        timestampMillis = now
+                    )
+                )
+            )
+            container.codeAppsStore.upsertApp(imported)
+            _uiState.update {
+                it.copy(
+                    selectedAppId = newId,
+                    workspaceTab = 0,
+                    previewReloadNonce = it.previewReloadNonce + 1,
+                    statusMessage = "\"$title\" importada y abierta."
+                )
+            }
+        }
+    }
+
+    private suspend fun executeModelGeneration(
+        model: AiModelDescriptor,
+        systemPrompt: String,
+        userPrompt: String
+    ): String {
+        return if (model.provider == "firebase_ai") {
+            var collected = ""
+            container.geminiAi.streamChat(
+                modelId = model.id,
+                systemPrompt = systemPrompt,
+                history = emptyList(),
+                userMessage = userPrompt,
+                attachedBitmaps = emptyList(),
+                temperature = 0.25f,
+                maxTokens = 8192
+            ).collect { partial ->
+                collected = partial
+                _uiState.update { it.copy(streamingRawOutput = partial) }
+            }
+            collected
+        } else {
+            val result = container.openRouterClient.chatCompletionWithOptionalTavilyTool(
+                model = model,
+                history = emptyList(),
+                userPrompt = userPrompt,
+                attachedBitmaps = emptyList(),
+                temperature = 0.25,
+                maxTokens = 8192,
+                allowAutonomousTavilyTool = false,
+                canAffordSearchTokens = { false },
+                onToolStatus = {},
+                systemPrompt = systemPrompt
+            )
+            result.content
+        }
+    }
+
+    private suspend fun buildCodeStudioSystemPrompt(
+        activeAesthetic: AestheticPackage,
+        inheritAesthetic: Boolean
+    ): String {
+        val base = buildString {
+            appendLine("Eres ORBIT Code Studio, un ingeniero senior frontend/producto que construye aplicaciones web móviles autocontenidas de nivel producción.")
+            appendLine("Reglas técnicas ESTRICTAS:")
+            appendLine("1. Devuelve SIEMPRE un único archivo HTML5 completo (`<!DOCTYPE html>`) con todo el CSS (`<style>`) y JavaScript (`<script>`) embebidos inline.")
+            appendLine("2. PROHIBIDO depender de CDNs externos, librerías de internet, Google Fonts externos o imágenes remotas rotas: usa CSS puro, Canvas/SVG inline y JavaScript vanilla limpio para que funcione 100% offline dentro de WebView.")
+            appendLine("3. Incluye `<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\">` y diseño mobile-first cómodo con botones táctiles amplios (>=44px).")
+            appendLine("4. Usa `localStorage` con `try/catch` cuando la app necesite guardar datos entre recargas.")
+            appendLine("5. Evita errores de sintaxis JS, variables sin declarar o `alert()`/`confirm()` nativos (usa modales o toasts propios en HTML).")
+            if (inheritAesthetic) {
+                val c = activeAesthetic.colors
+                appendLine()
+                appendLine("DIRECCIÓN VISUAL HEREDADA DE ORBIT (${activeAesthetic.name} · ${activeAesthetic.era}):")
+                appendLine("- Fondo principal: ${c.backgroundHex} · Secundario: ${c.backgroundSecondaryHex}")
+                appendLine("- Tarjetas/superficies: ${c.surfaceHex} / elevada ${c.surfaceElevatedHex}")
+                appendLine("- Primario: ${c.primaryHex} (texto sobre primario: ${c.onPrimaryHex}) · Secundario: ${c.secondaryHex} · Terciario: ${c.tertiaryHex}")
+                appendLine("- Texto principal: ${c.textPrimaryHex} · Secundario: ${c.textSecondaryHex} · Borde: ${c.borderHex}")
+                appendLine("- Material y geometría: ${activeAesthetic.surfaceTreatment.label}, radio tarjetas ${activeAesthetic.shapes.cardCornerDp}px, sombra sólida ${activeAesthetic.shapes.hardShadowOffsetDp}px.")
+                appendLine("- Filosofía estética: ${activeAesthetic.subtitle}. Aplica esta identidad en serio en botones, tarjetas, fondos, brillos, bordes y animaciones CSS.")
+            }
+        }
+        val memConfig = container.memoryStore.getCurrentConfig()
+        val storedMemories = container.memoryStore.getCurrentMemories()
+        return SmartMemoryEngine.composeSystemPrompt(
+            basePrompt = base,
+            config = memConfig,
+            memories = storedMemories,
+            isSingulus = false
+        )
+    }
+
+    private data class ParsedCodeOutput(
+        val title: String,
+        val summary: String,
+        val htmlCode: String
+    )
+
+    private fun parseGeneratedAppOutput(
+        raw: String,
+        fallbackTitle: String,
+        fallbackSummary: String
+    ): ParsedCodeOutput {
+        val titleMatch = Regex("(?im)^TITLE:\\s*(.+)$").find(raw)
+        val summaryMatch = Regex("(?im)^SUMMARY:\\s*(.+)$").find(raw)
+        val title = titleMatch?.groupValues?.getOrNull(1)?.trim()
+            ?.take(48)?.ifBlank { fallbackTitle } ?: fallbackTitle
+        val summary = summaryMatch?.groupValues?.getOrNull(1)?.trim()
+            ?.take(160)?.ifBlank { fallbackSummary } ?: fallbackSummary
+
+        val fencedHtml = Regex("```(?:html|HTML)?\\s*([\\s\\S]*?)```").find(raw)
+            ?.groupValues?.getOrNull(1)?.trim()
+
+        val extracted = when {
+            !fencedHtml.isNullOrBlank() && fencedHtml.contains("<", ignoreCase = true) -> fencedHtml
+            raw.contains("<!DOCTYPE", ignoreCase = true) -> {
+                val start = raw.indexOf("<!DOCTYPE", ignoreCase = true)
+                val end = raw.lastIndexOf("</html>", ignoreCase = true)
+                if (end > start) raw.substring(start, end + 7) else raw.substring(start)
+            }
+            raw.contains("<html", ignoreCase = true) -> {
+                val start = raw.indexOf("<html", ignoreCase = true)
+                val end = raw.lastIndexOf("</html>", ignoreCase = true)
+                if (end > start) raw.substring(start, end + 7) else raw.substring(start)
+            }
+            else -> ""
+        }.trim()
+
+        return ParsedCodeOutput(
+            title = title,
+            summary = summary,
+            htmlCode = extracted
+        )
+    }
+
+    companion object {
+        fun provideFactory(container: OrbitContainer): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer { CodeStudioViewModel(container) }
+            }
+    }
+}

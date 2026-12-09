@@ -1,0 +1,6 @@
+{
+  "name": "ORBIT",
+  "description": "Unified mobile ecosystem combining multi-model AI & Tavily research (Intelligence), radical aesthetic transformation engine (Atelier), Spotify integration (Music), and artificial identities (Singulus).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

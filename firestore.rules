@@ -1,0 +1,336 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED PRIMITIVES ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- ENTITY VALIDATION HELPERS ---
+    function isValidOrbitUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.orbitHandle is string && data.orbitHandle.size() >= 1 && data.orbitHandle.size() <= 40 &&
+             data.activeAestheticId is string && data.activeAestheticId.size() >= 1 && data.activeAestheticId.size() <= 100 &&
+             data.searchTokensRemaining is int && data.searchTokensRemaining >= 0 && data.searchTokensRemaining <= 500 &&
+             data.totalSearchesUsed is int && data.totalSearchesUsed >= 0 && data.totalSearchesUsed <= 1000000 &&
+             data.preferredModelId is string && data.preferredModelId.size() >= 1 && data.preferredModelId.size() <= 120;
+    }
+
+    function isValidConversation(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.modelId is string && data.modelId.size() >= 1 && data.modelId.size() <= 120 &&
+             data.modelName is string && data.modelName.size() >= 1 && data.modelName.size() <= 120 &&
+             data.provider in ['openrouter', 'firebase_ai'] &&
+             data.temperature is number && data.temperature >= 0.0 && data.temperature <= 2.0 &&
+             data.maxTokens is int && data.maxTokens >= 64 && data.maxTokens <= 32768 &&
+             data.lastMessagePreview is string && data.lastMessagePreview.size() <= 300 &&
+             data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 100000 &&
+             data.totalTokensUsed is int && data.totalTokensUsed >= 0 && data.totalTokensUsed <= 100000000 &&
+             data.estimatedCostUsd is number && data.estimatedCostUsd >= 0.0 && data.estimatedCostUsd <= 100000.0 &&
+             data.pinned is bool;
+    }
+
+    function isValidMessage(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.role in ['user', 'assistant', 'system'] &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 50000 &&
+             data.modelId is string && data.modelId.size() <= 120 &&
+             data.searchMode in ['none', 'busca', 'exhaustivo', 'investigacion', 'auto'] &&
+             data.searchTokensSpent is int && data.searchTokensSpent >= 0 && data.searchTokensSpent <= 12 &&
+             data.sourcesJson is string && data.sourcesJson.size() <= 20000 &&
+             data.hasAttachment is bool;
+    }
+
+    function isValidSearchLog(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.query is string && data.query.size() >= 1 && data.query.size() <= 500 &&
+             data.mode in ['busca', 'exhaustivo', 'investigacion', 'auto'] &&
+             data.tokensCharged is int && data.tokensCharged >= 0 && data.tokensCharged <= 12 &&
+             data.status in ['completed', 'failed_no_charge'] &&
+             data.resultCount is int && data.resultCount >= 0 && data.resultCount <= 50;
+    }
+
+    function isValidAestheticDoc(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.subtitle is string && data.subtitle.size() <= 160 &&
+             data.originSummary is string && data.originSummary.size() <= 2000 &&
+             data.visualPhilosophy is string && data.visualPhilosophy.size() <= 2000 &&
+             data.sourceAttribution is string && data.sourceAttribution.size() <= 500 &&
+             data.packagePayloadJson is string && data.packagePayloadJson.size() >= 2 && data.packagePayloadJson.size() <= 60000 &&
+             data.installed is bool &&
+             data.published is bool &&
+             data.favorite is bool;
+    }
+
+    function isValidSingulusIdentity(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.archetype is string && data.archetype.size() >= 1 && data.archetype.size() <= 80 &&
+             data.bio is string && data.bio.size() <= 1500 &&
+             data.backstory is string && data.backstory.size() <= 3000 &&
+             data.traits is list && data.traits.size() <= 12 && (data.traits.size() == 0 || data.traits[0] is string) &&
+             data.temperament is string && data.temperament.size() <= 120 &&
+             data.humorStyle is string && data.humorStyle.size() <= 120 &&
+             data.values is string && data.values.size() <= 500 &&
+             data.interests is string && data.interests.size() <= 500 &&
+             data.communicationStyle is string && data.communicationStyle.size() <= 500 &&
+             data.vocabularyStyle is string && data.vocabularyStyle.size() <= 200 &&
+             data.language is string && data.language.size() >= 1 && data.language.size() <= 40 &&
+             data.goals is string && data.goals.size() <= 500 &&
+             data.relationships is string && data.relationships.size() <= 500 &&
+             data.boundaries is string && data.boundaries.size() <= 500 &&
+             data.appearanceDescription is string && data.appearanceDescription.size() <= 1000 &&
+             data.clothingStyle is string && data.clothingStyle.size() <= 300 &&
+             data.hairStyle is string && data.hairStyle.size() <= 300 &&
+             data.facialFeatures is string && data.facialFeatures.size() <= 300 &&
+             data.expression is string && data.expression.size() <= 200 &&
+             data.portraitBase64 is string && data.portraitBase64.size() <= 450000 &&
+             data.favorite is bool;
+    }
+
+    function isValidSingulusMemory(data, identityId) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.identityId == identityId &&
+             data.kind in ['memory', 'chat_user', 'chat_persona'] &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 12000 &&
+             data.importance is int && data.importance >= 1 && data.importance <= 5;
+    }
+
+    function isValidCollectionItem(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.pillar in ['intelligence', 'atelier', 'music', 'singulus'] &&
+             data.refId is string && data.refId.size() >= 1 && data.refId.size() <= 160 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.subtitle is string && data.subtitle.size() <= 300;
+    }
+
+    // --- USER PROFILE & SEARCH TOKEN WALLET ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'orbitHandle', 'activeAestheticId', 'searchTokensRemaining', 'totalSearchesUsed', 'preferredModelId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'orbitHandle', 'activeAestheticId', 'searchTokensRemaining', 'totalSearchesUsed', 'preferredModelId', 'createdAt', 'updatedAt']) &&
+                       incoming().searchTokensRemaining == 60 &&
+                       incoming().totalSearchesUsed == 0 &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidOrbitUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidOrbitUserProfile(incoming()) &&
+                       isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'orbitHandle', 'activeAestheticId', 'searchTokensRemaining', 'totalSearchesUsed', 'preferredModelId', 'updatedAt']) &&
+                       // Server-side search token deduction guard: clients can never mint tokens or deduct >12 in one search
+                       (
+                         (!('searchTokensRemaining' in incoming().diff(existing()).affectedKeys()) &&
+                          !('totalSearchesUsed' in incoming().diff(existing()).affectedKeys())) ||
+                         (incoming().searchTokensRemaining < existing().searchTokensRemaining &&
+                          incoming().searchTokensRemaining >= 0 &&
+                          (existing().searchTokensRemaining - incoming().searchTokensRemaining) <= 12 &&
+                          incoming().totalSearchesUsed == existing().totalSearchesUsed + 1)
+                       );
+
+      allow delete: if false;
+
+      // --- INTELLIGENCE CONVERSATIONS ---
+      match /conversations/{conversationId} {
+        allow get: if isOwner(userId) && isValidId(conversationId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(conversationId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'title', 'modelId', 'modelName', 'provider', 'temperature', 'maxTokens', 'lastMessagePreview', 'messageCount', 'totalTokensUsed', 'estimatedCostUsd', 'pinned', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'modelId', 'modelName', 'provider', 'temperature', 'maxTokens', 'lastMessagePreview', 'messageCount', 'totalTokensUsed', 'estimatedCostUsd', 'pinned', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidConversation(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidConversation(incoming()) &&
+                         isOwner(userId) &&
+                         isValidId(conversationId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'modelId', 'modelName', 'provider', 'temperature', 'maxTokens', 'lastMessagePreview', 'messageCount', 'totalTokensUsed', 'estimatedCostUsd', 'pinned', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(conversationId);
+
+        // --- CONVERSATION MESSAGES ---
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) && isValidId(conversationId) && isValidId(messageId);
+          allow list: if isOwner(userId) && isValidId(conversationId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(conversationId) &&
+                           isValidId(messageId) &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().keys().hasAll(['userId', 'role', 'content', 'modelId', 'searchMode', 'searchTokensSpent', 'sourcesJson', 'hasAttachment', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'role', 'content', 'modelId', 'searchMode', 'searchTokensSpent', 'sourcesJson', 'hasAttachment', 'createdAt', 'updatedAt']) &&
+                           isValidTimestamp(incoming().createdAt) &&
+                           isValidTimestamp(incoming().updatedAt) &&
+                           isValidMessage(incoming());
+
+          allow update: if false;
+          allow delete: if isOwner(userId) && isValidId(conversationId) && isValidId(messageId);
+        }
+      }
+
+      // --- TAVILY SEARCH AUDIT LOGS ---
+      match /search_logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'query', 'mode', 'tokensCharged', 'status', 'resultCount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'query', 'mode', 'tokensCharged', 'status', 'resultCount', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidSearchLog(incoming());
+
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // --- ATELIER AESTHETIC PACKAGES ---
+      match /aesthetics/{aestheticId} {
+        allow get: if isOwner(userId) && isValidId(aestheticId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(aestheticId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'name', 'subtitle', 'originSummary', 'visualPhilosophy', 'sourceAttribution', 'packagePayloadJson', 'installed', 'published', 'favorite', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'subtitle', 'originSummary', 'visualPhilosophy', 'sourceAttribution', 'packagePayloadJson', 'installed', 'published', 'favorite', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidAestheticDoc(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidAestheticDoc(incoming()) &&
+                         isOwner(userId) &&
+                         isValidId(aestheticId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subtitle', 'originSummary', 'visualPhilosophy', 'sourceAttribution', 'packagePayloadJson', 'installed', 'published', 'favorite', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(aestheticId);
+      }
+
+      // --- SINGULUS IDENTITIES ---
+      match /identities/{identityId} {
+        allow get: if isOwner(userId) && isValidId(identityId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(identityId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'name', 'archetype', 'bio', 'backstory', 'traits', 'temperament', 'humorStyle', 'values', 'interests', 'communicationStyle', 'vocabularyStyle', 'language', 'goals', 'relationships', 'boundaries', 'appearanceDescription', 'clothingStyle', 'hairStyle', 'facialFeatures', 'expression', 'portraitBase64', 'favorite', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'archetype', 'bio', 'backstory', 'traits', 'temperament', 'humorStyle', 'values', 'interests', 'communicationStyle', 'vocabularyStyle', 'language', 'goals', 'relationships', 'boundaries', 'appearanceDescription', 'clothingStyle', 'hairStyle', 'facialFeatures', 'expression', 'portraitBase64', 'favorite', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidSingulusIdentity(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidSingulusIdentity(incoming()) &&
+                         isOwner(userId) &&
+                         isValidId(identityId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'archetype', 'bio', 'backstory', 'traits', 'temperament', 'humorStyle', 'values', 'interests', 'communicationStyle', 'vocabularyStyle', 'language', 'goals', 'relationships', 'boundaries', 'appearanceDescription', 'clothingStyle', 'hairStyle', 'facialFeatures', 'expression', 'portraitBase64', 'favorite', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(identityId);
+
+        // --- ISOLATED PER-IDENTITY MEMORIES ---
+        match /memories/{memoryId} {
+          allow get: if isOwner(userId) && isValidId(identityId) && isValidId(memoryId);
+          allow list: if isOwner(userId) && isValidId(identityId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(identityId) &&
+                           isValidId(memoryId) &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().keys().hasAll(['userId', 'identityId', 'kind', 'content', 'importance', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'identityId', 'kind', 'content', 'importance', 'createdAt', 'updatedAt']) &&
+                           isValidTimestamp(incoming().createdAt) &&
+                           isValidTimestamp(incoming().updatedAt) &&
+                           isValidSingulusMemory(incoming(), identityId);
+
+          allow update: if isSignedIn() &&
+                           isValidSingulusMemory(incoming(), identityId) &&
+                           isOwner(userId) &&
+                           isValidId(identityId) &&
+                           isValidId(memoryId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().identityId == existing().identityId &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidTimestamp(incoming().updatedAt) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'content', 'importance', 'updatedAt']);
+
+          allow delete: if isOwner(userId) && isValidId(identityId) && isValidId(memoryId);
+        }
+      }
+
+      // --- SHARED ORBIT COLLECTIONS / BOOKMARKS ---
+      match /collections/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(itemId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'pillar', 'refId', 'title', 'subtitle', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'pillar', 'refId', 'title', 'subtitle', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidCollectionItem(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+    }
+  }
+}
