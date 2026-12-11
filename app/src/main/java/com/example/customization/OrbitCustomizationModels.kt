@@ -552,8 +552,8 @@ data class HomeDesktopConfig(
     val logoPosition: LogoPosition = LogoPosition.CENTER,
     val logoText: String = "ORBIT",
     val showTagline: Boolean = true,
-    val taglineText: String = "Inteligencia, estética, música e identidades en un solo lugar.",
-    val layoutMode: HomeLayoutMode = HomeLayoutMode.MASONRY_GRID,
+    val taglineText: String = "Música, estética y cultura en un solo lugar.",
+    val layoutMode: HomeLayoutMode = HomeLayoutMode.TWO_COLUMNS,
     val pillarColumns: Int = 4,
     val horizontalAlignment: String = "CENTER", // START, CENTER, END
     val widgets: List<HomeWidgetConfig> = defaultHomeWidgets(),
@@ -573,12 +573,12 @@ data class HomeDesktopConfig(
 
     companion object {
         fun defaultHomeWidgets(): List<HomeWidgetConfig> = listOf(
-            HomeWidgetConfig("w_hero", HomeWidgetType.HERO_BANNER, "Encabezado ORBIT", visible = true, sizeSpan = 2, heightDp = 250),
-            HomeWidgetConfig("w_pillars", HomeWidgetType.PILLARS_GRID, "Cuatro Pilares", visible = true, sizeSpan = 2, heightDp = 128),
-            HomeWidgetConfig("w_intel", HomeWidgetType.INTELLIGENCE_WIDGET, "Intelligence", visible = true, sizeSpan = 1, heightDp = 140),
-            HomeWidgetConfig("w_singulus", HomeWidgetType.SINGULUS_WIDGET, "Singulus", visible = true, sizeSpan = 1, heightDp = 140),
-            HomeWidgetConfig("w_atelier", HomeWidgetType.ATELIER_SHOWCASE, "Atelier", visible = true, sizeSpan = 1, heightDp = 198),
-            HomeWidgetConfig("w_player", HomeWidgetType.PLAYER_WIDGET, "Music Player", visible = true, sizeSpan = 1, heightDp = 198),
+            HomeWidgetConfig("w_hero", HomeWidgetType.HERO_BANNER, "Encabezado ORBIT", visible = true, sizeSpan = 2, heightDp = 236),
+            HomeWidgetConfig("w_pillars", HomeWidgetType.PILLARS_GRID, "Cuatro Pilares", visible = true, sizeSpan = 2, heightDp = 132),
+            HomeWidgetConfig("w_intel", HomeWidgetType.INTELLIGENCE_WIDGET, "Intelligence", visible = true, sizeSpan = 1, heightDp = 148),
+            HomeWidgetConfig("w_singulus", HomeWidgetType.SINGULUS_WIDGET, "Singulus", visible = true, sizeSpan = 1, heightDp = 148),
+            HomeWidgetConfig("w_atelier", HomeWidgetType.ATELIER_SHOWCASE, "Atelier", visible = true, sizeSpan = 1, heightDp = 204),
+            HomeWidgetConfig("w_player", HomeWidgetType.PLAYER_WIDGET, "Music Player", visible = true, sizeSpan = 1, heightDp = 204),
             HomeWidgetConfig("w_strip", HomeWidgetType.AESTHETIC_STRIP, "Perfiles rápidos", visible = true, sizeSpan = 2, heightDp = 96),
             HomeWidgetConfig("w_collections", HomeWidgetType.COLLECTIONS_WIDGET, "Colecciones", visible = true, sizeSpan = 2, heightDp = 120),
             HomeWidgetConfig("w_clock", HomeWidgetType.CLOCK_TELEMETRY, "Reloj y telemetría", visible = false, sizeSpan = 2, heightDp = 100)
