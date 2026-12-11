@@ -1,5 +1,6 @@
 package com.example.home
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -147,6 +148,9 @@ fun OrbitHomeScreen(
             else -> maxWidth >= 500.dp
         }
         val isFreeCanvas = layoutMode == HomeLayoutMode.FREE_CANVAS
+        val groupedRows = remember(visibleWidgets, allowTwoColPairs) {
+            buildWidgetRows(visibleWidgets, allowTwoColPairs)
+        }
         val sidePad = activeProfile.global.screenPaddingDp.dp
         val gapDp = activeProfile.global.itemGapDp.dp
 
@@ -200,9 +204,11 @@ fun OrbitHomeScreen(
                     )
                 }
             } else {
-                val groupedRows = buildWidgetRows(visibleWidgets, allowTwoColPairs)
                 groupedRows.forEach { rowItems ->
-                    item(key = rowItems.joinToString("_") { it.id }) {
+                    item(
+                        key = rowItems.joinToString("_") { it.id },
+                        contentType = "home-widget-row"
+                    ) {
                         if (rowItems.size == 1) {
                             val w = rowItems.first()
                             EditableWidgetWrapper(
@@ -404,6 +410,7 @@ private fun EditableWidgetWrapper(
 
     Column(
         modifier = modifier
+            .animateContentSize()
             .then(
                 if (isFreeCanvas) Modifier.offset(x = widget.offsetXdp.dp, y = widget.offsetYdp.dp)
                 else Modifier
