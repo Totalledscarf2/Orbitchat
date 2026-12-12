@@ -8,8 +8,11 @@ import com.example.core.network.SecretsConfig
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.AspectRatio
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.ImageConfig
 import com.google.firebase.ai.type.ImagePart
+import com.google.firebase.ai.type.ImageSize
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ResponseModality
@@ -158,17 +161,27 @@ class GeminiAiService {
         history: List<Pair<String, String>>,
         userMessage: String,
         attachedBitmaps: List<Bitmap> = emptyList(),
+        attachedDocuments: List<OrbitDocumentAttachment> = emptyList(),
         temperature: Float = 0.7f,
         maxTokens: Int = 2048
     ): Flow<String> = flow {
+        val textDocsBlock = DocumentAttachmentHelper.buildTextDocumentsPromptBlock(attachedDocuments)
+        val composedUserMessage = if (textDocsBlock.isNotBlank()) {
+            "$textDocsBlock\n\n$userMessage"
+        } else {
+            userMessage
+        }
+        val pdfDocs = attachedDocuments.filter { it.isPdf && it.pdfBytes != null }.take(2)
+
         val userApiKey = SecretsConfig.geminiApiKey
         if (userApiKey.isNotBlank()) {
             val reply = executeUserKeyGenerateText(
                 apiKey = userApiKey,
                 systemPrompt = systemPrompt,
                 history = history,
-                userMessage = userMessage,
+                userMessage = composedUserMessage,
                 attachedBitmaps = attachedBitmaps,
+                attachedPdfDocuments = pdfDocs,
                 temperature = temperature,
                 maxTokens = maxTokens.coerceAtLeast(512),
                 jsonMode = false
@@ -193,7 +206,12 @@ class GeminiAiService {
             }
             val userContent: Content = content("user") {
                 attachedBitmaps.take(4).forEach { bmp -> image(bmp) }
-                text(userMessage)
+                pdfDocs.forEach { doc ->
+                    doc.pdfBytes?.let { bytes ->
+                        inlineData(bytes = bytes, mimeType = "application/pdf")
+                    }
+                }
+                text(composedUserMessage)
             }
             val chat = model.startChat(history = chatHistory)
             val buffer = StringBuilder()
@@ -362,12 +380,58 @@ class GeminiAiService {
         }
     }
 
+    suspend fun generatePosterImage(
+        prompt: String,
+        aspectRatio: AspectRatio = AspectRatio.PORTRAIT_2x3,
+        imageSize: ImageSize = ImageSize.SIZE_1K,
+        useProModel: Boolean = false,
+        referenceBitmap: Bitmap? = null
+    ): Bitmap {
+        val userApiKey = SecretsConfig.geminiApiKey
+        if (userApiKey.isNotBlank()) {
+            val customBmp = runCatching {
+                executeUserKeyGenerateImage(userApiKey, prompt, referenceBitmap)
+            }.getOrNull()
+            if (customBmp != null) return customBmp
+        }
+
+        val modelName = if (useProModel) "gemini-3-pro-image" else "gemini-nano-banana-2.1"
+        val posterModel = Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseModalities = listOf(ResponseModality.IMAGE)
+                imageConfig = ImageConfig.builder()
+                    .setAspectRatio(aspectRatio)
+                    .setImageSize(imageSize)
+                    .build()
+            }
+        )
+
+        return withTimeout(IMAGE_TIMEOUT_MS) {
+            val response = if (referenceBitmap != null) {
+                posterModel.generateContent(
+                    content {
+                        image(referenceBitmap)
+                        text(prompt)
+                    }
+                )
+            } else {
+                posterModel.generateContent(prompt)
+            }
+            val imagePart = response.candidates.firstOrNull()
+                ?.content?.parts?.filterIsInstance<ImagePart>()
+                ?.firstOrNull()
+            imagePart?.image ?: throw IllegalStateException("No se recibió imagen de $modelName.")
+        }
+    }
+
     private suspend fun executeUserKeyGenerateText(
         apiKey: String,
         systemPrompt: String?,
         history: List<Pair<String, String>>,
         userMessage: String,
         attachedBitmaps: List<Bitmap>,
+        attachedPdfDocuments: List<OrbitDocumentAttachment> = emptyList(),
         temperature: Float,
         maxTokens: Int,
         jsonMode: Boolean
@@ -383,6 +447,7 @@ class GeminiAiService {
                     history = history,
                     userMessage = userMessage,
                     attachedBitmaps = attachedBitmaps,
+                    attachedPdfDocuments = attachedPdfDocuments,
                     temperature = temperature,
                     maxTokens = maxTokens,
                     jsonMode = jsonMode
@@ -401,6 +466,7 @@ class GeminiAiService {
         history: List<Pair<String, String>>,
         userMessage: String,
         attachedBitmaps: List<Bitmap>,
+        attachedPdfDocuments: List<OrbitDocumentAttachment> = emptyList(),
         temperature: Float,
         maxTokens: Int,
         jsonMode: Boolean
@@ -422,6 +488,19 @@ class GeminiAiService {
                     "inline_data",
                     JSONObject().apply {
                         put("mime_type", "image/jpeg")
+                        put("data", b64)
+                    }
+                )
+            )
+        }
+        attachedPdfDocuments.take(2).forEach { doc ->
+            val pdfBytes = doc.pdfBytes ?: return@forEach
+            val b64 = Base64.encodeToString(pdfBytes, Base64.NO_WRAP)
+            userParts.put(
+                JSONObject().put(
+                    "inline_data",
+                    JSONObject().apply {
+                        put("mime_type", "application/pdf")
                         put("data", b64)
                     }
                 )

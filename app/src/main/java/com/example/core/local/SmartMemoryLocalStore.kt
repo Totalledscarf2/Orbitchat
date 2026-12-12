@@ -198,30 +198,40 @@ class SmartMemoryLocalStore(context: Context) {
         }
     }
 
-    suspend fun togglePin(id: String) {
-        appContext.smartMemoryDataStore.edit { prefs ->
-            val updated = parseMemories(prefs[keyMemories]).map {
-                if (it.id == id) it.copy(pinned = !it.pinned, updatedAtMillis = System.currentTimeMillis()) else it
-            }
-            prefs[keyMemories] = JSONArray(updated.map { toJson(it) }).toString()
-        }
-    }
-
-    suspend fun updateMemoryContent(id: String, newContent: String, newCategory: MemoryCategory) {
-        val clean = newContent.trim().take(240)
-        if (clean.isBlank()) return
+    suspend fun togglePin(id: String): SmartMemoryEntry? {
+        var toggled: SmartMemoryEntry? = null
         appContext.smartMemoryDataStore.edit { prefs ->
             val updated = parseMemories(prefs[keyMemories]).map {
                 if (it.id == id) {
-                    it.copy(
-                        content = clean,
-                        category = newCategory,
-                        updatedAtMillis = System.currentTimeMillis()
-                    )
+                    val next = it.copy(pinned = !it.pinned, updatedAtMillis = System.currentTimeMillis())
+                    toggled = next
+                    next
                 } else it
             }
             prefs[keyMemories] = JSONArray(updated.map { toJson(it) }).toString()
         }
+        return toggled
+    }
+
+    suspend fun updateMemoryContent(id: String, newContent: String, newCategory: MemoryCategory): SmartMemoryEntry? {
+        val clean = newContent.trim().take(240)
+        if (clean.isBlank()) return null
+        var updatedEntry: SmartMemoryEntry? = null
+        appContext.smartMemoryDataStore.edit { prefs ->
+            val updated = parseMemories(prefs[keyMemories]).map {
+                if (it.id == id) {
+                    val next = it.copy(
+                        content = clean,
+                        category = newCategory,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    updatedEntry = next
+                    next
+                } else it
+            }
+            prefs[keyMemories] = JSONArray(updated.map { toJson(it) }).toString()
+        }
+        return updatedEntry
     }
 
     suspend fun deleteMemory(id: String) {
@@ -237,7 +247,17 @@ class SmartMemoryLocalStore(context: Context) {
         }
     }
 
-    suspend fun updateConfig(transform: (SmartMemoryConfig) -> SmartMemoryConfig) {
+    suspend fun replaceAllFromCloud(memories: List<SmartMemoryEntry>) {
+        val trimmed = memories
+            .sortedWith(compareByDescending<SmartMemoryEntry> { it.pinned }.thenByDescending { it.updatedAtMillis })
+            .take(120)
+        appContext.smartMemoryDataStore.edit { prefs ->
+            prefs[keyMemories] = JSONArray(trimmed.map { toJson(it) }).toString()
+        }
+    }
+
+    suspend fun updateConfig(transform: (SmartMemoryConfig) -> SmartMemoryConfig): SmartMemoryConfig {
+        var result = SmartMemoryConfig()
         appContext.smartMemoryDataStore.edit { prefs ->
             val current = SmartMemoryConfig(
                 autoMemoryEnabled = prefs[keyAutoMemoryEnabled] ?: true,
@@ -247,11 +267,23 @@ class SmartMemoryLocalStore(context: Context) {
                 applyGlobalPromptToSingulus = prefs[keyApplyGlobalPromptToSingulus] ?: false
             )
             val next = transform(current)
-            prefs[keyAutoMemoryEnabled] = next.autoMemoryEnabled
-            prefs[keyUseMemoryInConversations] = next.useMemoryInConversations
-            prefs[keyGlobalPromptEnabled] = next.globalPromptEnabled
-            prefs[keyGlobalPrompt] = next.globalPrompt.take(4000)
-            prefs[keyApplyGlobalPromptToSingulus] = next.applyGlobalPromptToSingulus
+            result = next.copy(globalPrompt = next.globalPrompt.take(4000))
+            prefs[keyAutoMemoryEnabled] = result.autoMemoryEnabled
+            prefs[keyUseMemoryInConversations] = result.useMemoryInConversations
+            prefs[keyGlobalPromptEnabled] = result.globalPromptEnabled
+            prefs[keyGlobalPrompt] = result.globalPrompt
+            prefs[keyApplyGlobalPromptToSingulus] = result.applyGlobalPromptToSingulus
+        }
+        return result
+    }
+
+    suspend fun replaceConfigFromCloud(config: SmartMemoryConfig) {
+        appContext.smartMemoryDataStore.edit { prefs ->
+            prefs[keyAutoMemoryEnabled] = config.autoMemoryEnabled
+            prefs[keyUseMemoryInConversations] = config.useMemoryInConversations
+            prefs[keyGlobalPromptEnabled] = config.globalPromptEnabled
+            prefs[keyGlobalPrompt] = config.globalPrompt.take(4000)
+            prefs[keyApplyGlobalPromptToSingulus] = config.applyGlobalPromptToSingulus
         }
     }
 

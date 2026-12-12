@@ -96,7 +96,10 @@ class SingulusViewModel(
 
     fun setApplyGlobalPromptToSingulus(apply: Boolean) {
         viewModelScope.launch {
-            container.memoryStore.updateConfig { it.copy(applyGlobalPromptToSingulus = apply) }
+            val updated = container.memoryStore.updateConfig { it.copy(applyGlobalPromptToSingulus = apply) }
+            if (!currentUserId.isNullOrBlank()) {
+                container.firestoreRepo.saveSmartMemoryConfig(updated)
+            }
         }
     }
 

@@ -229,3 +229,263 @@ test("Atelier aesthetics & Singulus isolated memories enforce schema and identit
       })
   );
 });
+
+test("Code Studio apps allow owner CRUD with version history and enforce bounds & isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertFails(
+    unauth.collection("users").doc(ALICE_UID).collection("code_apps").get()
+  );
+
+  // Create Code Studio app (mirrors Kotlin payload without @DocumentId 'id')
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("code_apps").doc("app_1").set({
+      userId: ALICE_UID,
+      title: "Panel Retro",
+      description: "Dashboard synthwave",
+      htmlCode: "<!DOCTYPE html><html><body><h1>ORBIT</h1></body></html>",
+      modelId: "gemini-4-hydrogen",
+      modelName: "Gemini 4 Hydrogen",
+      aestheticName: "Synthwave",
+      versionsJson: "[{\"id\":\"v1\",\"summary\":\"Inicial\"}]",
+      createdAtMillis: 1730000000000,
+      updatedAtMillis: 1730000000000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Valid partial update
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("code_apps").doc("app_1").update({
+      title: "Panel Retro v2",
+      htmlCode: "<!DOCTYPE html><html><body><h1>ORBIT v2</h1></body></html>",
+      updatedAtMillis: 1730000005000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject ghost field & immutable createdAt mutation
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("code_apps").doc("app_1").update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("code_apps").doc("app_2").set({
+      id: "app_2",
+      userId: ALICE_UID,
+      title: "Bad ID",
+      description: "",
+      htmlCode: "<html></html>",
+      modelId: "gemini-4-hydrogen",
+      modelName: "Gemini",
+      aestheticName: "",
+      versionsJson: "[]",
+      createdAtMillis: 1,
+      updatedAtMillis: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Cross-user isolation
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("code_apps").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("code_apps").doc("app_1").delete()
+  );
+
+  // Owner delete succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("code_apps").doc("app_1").delete()
+  );
+});
+
+test("Smart memories, global prompt config, customization state & style profiles enforce rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Smart Memory CRUD
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("smart_memories").doc("mem_1").set({
+      userId: ALICE_UID,
+      content: "Prefiere respuestas técnicas directas en Kotlin.",
+      category: "PREFERENCE",
+      source: "manual",
+      importance: 4,
+      pinned: true,
+      createdAtMillis: 1730000000000,
+      updatedAtMillis: 1730000000000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Invalid category fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("smart_memories").doc("mem_bad").set({
+      userId: ALICE_UID,
+      content: "Invalid category",
+      category: "UNKNOWN",
+      source: "manual",
+      importance: 3,
+      pinned: false,
+      createdAtMillis: 1,
+      updatedAtMillis: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("smart_memories").doc("mem_1").update({
+      pinned: false,
+      updatedAtMillis: 1730000009000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Smart Memory Config preference
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("preferences").doc("smart_memory_config").set({
+      userId: ALICE_UID,
+      autoMemoryEnabled: true,
+      useMemoryInConversations: true,
+      globalPromptEnabled: true,
+      globalPrompt: "Responde siempre con precisión arquitectónica.",
+      applyGlobalPromptToSingulus: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("preferences").doc("smart_memory_config").update({
+      applyGlobalPromptToSingulus: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Unknown preference ID rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("preferences").doc("hacked_pref").set({
+      userId: ALICE_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Customization State preference
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("preferences").doc("customization_state").set({
+      userId: ALICE_UID,
+      activeProfileId: "preset_4_colours",
+      activeProfileJson: "{\"id\":\"preset_4_colours\",\"name\":\"4 Colours\"}",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Custom Style Profile CRUD
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("style_profiles").doc("style_1").set({
+      userId: ALICE_UID,
+      name: "Mi Tema Gel",
+      description: "Perfil personalizado",
+      profilePayloadJson: "{\"id\":\"style_1\",\"name\":\"Mi Tema Gel\"}",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Cross-user isolation on all three
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("smart_memories").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("preferences").doc("smart_memory_config").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("style_profiles").get()
+  );
+});
+
+test("Atelier posters and poster_collections enforce ownership and schema", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("poster_collections").doc("col_1").set({
+      userId: ALICE_UID,
+      name: "Festivales",
+      description: "Carteles culturales",
+      accentHex: "#FF5500",
+      createdAtMillis: 1730000000000,
+      updatedAtMillis: 1730000000000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("posters").doc("poster_1").set({
+      userId: ALICE_UID,
+      title: "Noche Synthwave",
+      collectionId: "col_1",
+      favorite: true,
+      activeRevisionId: "rev_1",
+      creativeMode: "CULTURAL",
+      aestheticSummary: "Vaporwave + Y2K",
+      revisionsJson: "[{\"id\":\"rev_1\"}]",
+      previewThumbBase64: "",
+      createdAtMillis: 1730000000000,
+      updatedAtMillis: 1730000000000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("posters").doc("poster_1").update({
+      favorite: false,
+      activeRevisionId: "rev_2",
+      updatedAtMillis: 1730000005000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Invalid creativeMode fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("posters").doc("poster_bad").set({
+      userId: ALICE_UID,
+      title: "Bad Mode",
+      collectionId: "",
+      favorite: false,
+      activeRevisionId: "rev_1",
+      creativeMode: "INVALID_MODE",
+      aestheticSummary: "Y2K",
+      revisionsJson: "[]",
+      previewThumbBase64: "",
+      createdAtMillis: 1,
+      updatedAtMillis: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Cross-user isolation
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("posters").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("poster_collections").get()
+  );
+});

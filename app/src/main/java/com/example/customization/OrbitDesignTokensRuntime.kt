@@ -3,6 +3,7 @@ package com.example.customization
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Favorite
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -64,6 +67,7 @@ import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Favorite
@@ -80,6 +84,7 @@ import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.sharp.AccountCircle
 import androidx.compose.material.icons.sharp.AutoAwesome
+import androidx.compose.material.icons.sharp.Brush
 import androidx.compose.material.icons.sharp.Explore
 import androidx.compose.material.icons.sharp.Face
 import androidx.compose.material.icons.sharp.Favorite
@@ -779,6 +784,12 @@ fun resolveOrbitIcon(key: String, style: OrbitIconStyle): ImageVector {
             OrbitIconStyle.ROUNDED -> Icons.Rounded.Wallpaper
             OrbitIconStyle.SHARP -> Icons.Sharp.Wallpaper
             OrbitIconStyle.OUTLINED -> Icons.Outlined.Wallpaper
+        }
+        "posters" -> when (style) {
+            OrbitIconStyle.FILLED -> Icons.Filled.Brush
+            OrbitIconStyle.ROUNDED -> Icons.Rounded.Brush
+            OrbitIconStyle.SHARP -> Icons.Sharp.Brush
+            OrbitIconStyle.OUTLINED -> Icons.Outlined.Brush
         }
         "music_note" -> when (style) {
             OrbitIconStyle.FILLED -> Icons.Filled.MusicNote

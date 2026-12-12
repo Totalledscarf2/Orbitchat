@@ -45,6 +45,7 @@ import com.example.atelier.AtelierScreen
 import com.example.atelier.AtelierViewModel
 import com.example.atelier.LocalOrbitAesthetic
 import com.example.core.OrbitContainer
+import com.example.core.firebase.OrbitCloudSyncCoordinator
 import com.example.core.firebase.authStateFlow
 import com.example.core.firebase.configureAppCheck
 import com.example.core.firebase.signOutOrbit
@@ -69,6 +70,7 @@ import com.example.home.ROUTE_HOME
 import com.example.home.ROUTE_INTELLIGENCE
 import com.example.home.ROUTE_KEYS
 import com.example.home.ROUTE_MUSIC
+import com.example.home.ROUTE_POSTERS
 import com.example.home.ROUTE_SINGULUS
 import com.example.home.ROUTE_WALLPAPERS
 import com.example.intelligence.CodeStudioViewModel
@@ -77,6 +79,8 @@ import com.example.intelligence.IntelligenceViewModel
 import com.example.music.MusicScreen
 import com.example.music.MusicViewModel
 import com.example.music.OrbitMiniPlayerBar
+import com.example.posters.PostersStudioScreen
+import com.example.posters.PostersViewModel
 import com.example.singulus.SingulusScreen
 import com.example.singulus.SingulusViewModel
 import com.example.wallpapers.OrbitWallpapersViewModel
@@ -147,8 +151,8 @@ private fun OrbitEcosystemApp(
     val scopeKey = uid ?: "guest"
 
     val customizationViewModel: OrbitCustomizationViewModel = viewModel(
-        key = "customization_global",
-        factory = OrbitCustomizationViewModel.provideFactory(container)
+        key = "customization_$scopeKey",
+        factory = OrbitCustomizationViewModel.provideFactory(container, uid)
     )
     val homeViewModel: HomeViewModel = viewModel(
         key = "home_$scopeKey",
@@ -164,7 +168,7 @@ private fun OrbitEcosystemApp(
     )
     val codeStudioViewModel: CodeStudioViewModel = viewModel(
         key = "code_studio_$scopeKey",
-        factory = CodeStudioViewModel.provideFactory(container)
+        factory = CodeStudioViewModel.provideFactory(container, uid)
     )
     val musicViewModel: MusicViewModel = viewModel(
         key = "music_$scopeKey",
@@ -177,6 +181,10 @@ private fun OrbitEcosystemApp(
     val wallpapersViewModel: OrbitWallpapersViewModel = viewModel(
         key = "wallpapers_global",
         factory = OrbitWallpapersViewModel.provideFactory(container)
+    )
+    val postersViewModel: PostersViewModel = viewModel(
+        key = "posters_$scopeKey",
+        factory = PostersViewModel.provideFactory(container, uid)
     )
     val keysViewModel: KeysViewModel = viewModel(
         key = "keys_global",
@@ -210,6 +218,23 @@ private fun OrbitEcosystemApp(
         }
     }
 
+    LaunchedEffect(uid) {
+        if (!uid.isNullOrBlank()) {
+            OrbitCloudSyncCoordinator.startSmartMemorySync(
+                scope = this,
+                uid = uid,
+                memoryStore = container.memoryStore,
+                firestoreRepo = container.firestoreRepo
+            )
+            OrbitCloudSyncCoordinator.startPostersSync(
+                scope = this,
+                uid = uid,
+                posterStore = container.posterStore,
+                firestoreRepo = container.firestoreRepo
+            )
+        }
+    }
+
     LaunchedEffect(pendingSpotifyUri) {
         if (pendingSpotifyUri != null) {
             musicViewModel.handleOAuthCallback(pendingSpotifyUri)
@@ -228,6 +253,7 @@ private fun OrbitEcosystemApp(
                 OrbitConfigurableNavEntry(ROUTE_INTELLIGENCE, "Intel", "auto_awesome"),
                 OrbitConfigurableNavEntry(ROUTE_ATELIER, "Atelier", "palette"),
                 OrbitConfigurableNavEntry(ROUTE_WALLPAPERS, "Wallpapers", "wallpaper"),
+                OrbitConfigurableNavEntry(ROUTE_POSTERS, "Posters", "posters"),
                 OrbitConfigurableNavEntry(ROUTE_MUSIC, "Music", "library_music"),
                 OrbitConfigurableNavEntry(ROUTE_SINGULUS, "Singulus", "face"),
                 OrbitConfigurableNavEntry(ROUTE_KEYS, "Llaves", "vpn_key"),
@@ -359,6 +385,11 @@ private fun OrbitEcosystemApp(
                                             wallpapersViewModel.selectAesthetic(pkg, loadStarterIfEmptyOrRequested = true)
                                             navigateToRoute(ROUTE_WALLPAPERS)
                                         },
+                                        onOpenPostersStudio = { navigateToRoute(ROUTE_POSTERS) },
+                                        onCreatePosterForAesthetic = { pkg ->
+                                            postersViewModel.startNewPosterWithAesthetic(pkg)
+                                            navigateToRoute(ROUTE_POSTERS)
+                                        },
                                         onOpenCustomization = { navigateToRoute(ROUTE_CUSTOMIZATION) }
                                     )
                                 }
@@ -375,7 +406,18 @@ private fun OrbitEcosystemApp(
                                                     wallpaperOpacity = g.wallpaperOpacity.coerceAtLeast(0.80f)
                                                 )
                                             }
-                                        }
+                                        },
+                                        onSwitchToPostersStudio = { navigateToRoute(ROUTE_POSTERS) }
+                                    )
+                                }
+                            }
+                            composable(ROUTE_POSTERS) {
+                                OrbitPillarScope(override = effectiveProfile.atelier.override) {
+                                    PostersStudioScreen(
+                                        viewModel = postersViewModel,
+                                        availableCustomAesthetics = atelierSavedPackages,
+                                        onBackToAtelier = { navigateToRoute(ROUTE_ATELIER) },
+                                        onSwitchToWallpapersStudio = { navigateToRoute(ROUTE_WALLPAPERS) }
                                     )
                                 }
                             }

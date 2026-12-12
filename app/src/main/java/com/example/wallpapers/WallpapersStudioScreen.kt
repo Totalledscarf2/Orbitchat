@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -77,6 +78,7 @@ fun WallpapersStudioScreen(
     viewModel: OrbitWallpapersViewModel,
     availableCustomAesthetics: List<AestheticPackage>,
     onApplyWallpaperToOrbit: (String, String) -> Unit,
+    onSwitchToPostersStudio: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val aes = LocalOrbitAesthetic.current
@@ -108,6 +110,18 @@ fun WallpapersStudioScreen(
             badge = "${uiState.selectedAesthetic.name.uppercase()} · ${design.aspectPreset.exportWidth}×${design.aspectPreset.exportHeight}",
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onSwitchToPostersStudio != null) {
+                        IconButton(
+                            onClick = onSwitchToPostersStudio,
+                            modifier = Modifier.testTag("wallpapers_switch_posters")
+                        ) {
+                            Icon(
+                                Icons.Default.Brush,
+                                contentDescription = "Ir a Posters Studio",
+                                tint = c.secondary
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = { viewModel.undoOrRestoreVersion() },
                         enabled = uiState.versionHistory.isNotEmpty()

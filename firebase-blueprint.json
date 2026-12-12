@@ -155,6 +155,124 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "pillar", "refId", "title", "subtitle", "createdAt", "updatedAt"]
+    },
+    "OrbitCodeAppDoc": {
+      "title": "OrbitCodeAppDoc",
+      "description": "Code Studio generated HTML/CSS/JS application with version history.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "htmlCode": { "type": "string" },
+        "modelId": { "type": "string" },
+        "modelName": { "type": "string" },
+        "aestheticName": { "type": "string" },
+        "versionsJson": { "type": "string" },
+        "createdAtMillis": { "type": "integer" },
+        "updatedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "description", "htmlCode", "modelId", "modelName", "aestheticName", "versionsJson", "createdAtMillis", "updatedAtMillis", "createdAt", "updatedAt"]
+    },
+    "SmartMemoryDoc": {
+      "title": "SmartMemoryDoc",
+      "description": "Long-term Smart Memory entry for Intelligence.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "content": { "type": "string" },
+        "category": { "type": "string", "enum": ["PROFILE", "PREFERENCE", "PROJECT", "STYLE", "GOAL", "FACT"] },
+        "source": { "type": "string" },
+        "importance": { "type": "integer" },
+        "pinned": { "type": "boolean" },
+        "createdAtMillis": { "type": "integer" },
+        "updatedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "content", "category", "source", "importance", "pinned", "createdAtMillis", "updatedAtMillis", "createdAt", "updatedAt"]
+    },
+    "SmartMemoryConfigDoc": {
+      "title": "SmartMemoryConfigDoc",
+      "description": "User Smart Memory toggles and Global Prompt configuration.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "autoMemoryEnabled": { "type": "boolean" },
+        "useMemoryInConversations": { "type": "boolean" },
+        "globalPromptEnabled": { "type": "boolean" },
+        "globalPrompt": { "type": "string" },
+        "applyGlobalPromptToSingulus": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "autoMemoryEnabled", "useMemoryInConversations", "globalPromptEnabled", "globalPrompt", "applyGlobalPromptToSingulus", "createdAt", "updatedAt"]
+    },
+    "CustomizationStateDoc": {
+      "title": "CustomizationStateDoc",
+      "description": "Active ORBIT visual customization theme profile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "activeProfileId": { "type": "string" },
+        "activeProfileJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "activeProfileId", "activeProfileJson", "createdAt", "updatedAt"]
+    },
+    "StyleProfileDoc": {
+      "title": "StyleProfileDoc",
+      "description": "Custom saved ORBIT style profile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "profilePayloadJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "description", "profilePayloadJson", "createdAt", "updatedAt"]
+    },
+    "PosterDoc": {
+      "title": "PosterDoc",
+      "description": "Atelier Posters Studio project with brief, art direction, revisions, and hybrid overlay specs.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "collectionId": { "type": "string" },
+        "favorite": { "type": "boolean" },
+        "activeRevisionId": { "type": "string" },
+        "creativeMode": { "type": "string", "enum": ["ARTISTIC", "EDITORIAL", "COMMERCIAL", "CULTURAL", "EXPERIMENTAL", "MINIMAL"] },
+        "aestheticSummary": { "type": "string" },
+        "revisionsJson": { "type": "string" },
+        "previewThumbBase64": { "type": "string" },
+        "createdAtMillis": { "type": "integer" },
+        "updatedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "collectionId", "favorite", "activeRevisionId", "creativeMode", "aestheticSummary", "revisionsJson", "previewThumbBase64", "createdAtMillis", "updatedAtMillis", "createdAt", "updatedAt"]
+    },
+    "PosterCollectionDoc": {
+      "title": "PosterCollectionDoc",
+      "description": "User-organized collection for Atelier Posters projects.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "accentHex": { "type": "string" },
+        "createdAtMillis": { "type": "integer" },
+        "updatedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "description", "accentHex", "createdAtMillis", "updatedAtMillis", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -189,6 +307,30 @@
     "/users/{userId}/collections/{itemId}": {
       "schema": { "$ref": "#/entities/OrbitCollectionItem" },
       "description": "Shared cross-pillar collections and favorites."
+    },
+    "/users/{userId}/code_apps/{appId}": {
+      "schema": { "$ref": "#/entities/OrbitCodeAppDoc" },
+      "description": "Synced Code Studio generated HTML/CSS/JS apps."
+    },
+    "/users/{userId}/smart_memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/SmartMemoryDoc" },
+      "description": "Synced Intelligence Smart Memory entries."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/SmartMemoryConfigDoc" },
+      "description": "User preferences (smart_memory_config and customization_state)."
+    },
+    "/users/{userId}/style_profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/StyleProfileDoc" },
+      "description": "User-created custom ORBIT style profiles."
+    },
+    "/users/{userId}/posters/{posterId}": {
+      "schema": { "$ref": "#/entities/PosterDoc" },
+      "description": "Atelier Posters Studio synced projects and revisions."
+    },
+    "/users/{userId}/poster_collections/{collectionId}": {
+      "schema": { "$ref": "#/entities/PosterCollectionDoc" },
+      "description": "Atelier Posters Studio user collections."
     }
   }
 }

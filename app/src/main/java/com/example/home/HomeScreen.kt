@@ -70,6 +70,7 @@ const val ROUTE_HOME = "home"
 const val ROUTE_INTELLIGENCE = "intelligence"
 const val ROUTE_ATELIER = "atelier"
 const val ROUTE_WALLPAPERS = "wallpapers"
+const val ROUTE_POSTERS = "posters"
 const val ROUTE_MUSIC = "music"
 const val ROUTE_SINGULUS = "singulus"
 const val ROUTE_KEYS = "llaves"
@@ -121,6 +122,7 @@ fun OrbitHomeScreen(
                     val lower = clean.lowercase()
                     when {
                         lower.contains("personaliza") || lower.contains("tema") || lower.contains("color") -> onNavigate(ROUTE_CUSTOMIZATION)
+                        lower.contains("poster") || lower.contains("póster") || lower.contains("cartel") || lower.contains("afiche") -> onNavigate(ROUTE_POSTERS)
                         lower.contains("wallpaper") || lower.contains("fondo") -> onNavigate(ROUTE_WALLPAPERS)
                         lower.contains("atelier") || lower.contains("estética") || lower.contains("frutiger") -> onNavigate(ROUTE_ATELIER)
                         lower.contains("music") || lower.contains("spotify") || lower.contains("música") -> onNavigate(ROUTE_MUSIC)

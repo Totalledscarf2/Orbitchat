@@ -12,12 +12,14 @@ import com.example.core.local.OrbitCodeApp
 import com.example.core.local.OrbitCodeAppVersion
 import com.example.core.network.AiModelDescriptor
 import com.example.core.network.SecretsConfig
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -38,15 +40,55 @@ data class CodeStudioUiState(
 )
 
 class CodeStudioViewModel(
-    private val container: OrbitContainer
+    private val container: OrbitContainer,
+    private val currentUserId: String? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CodeStudioUiState())
     val uiState: StateFlow<CodeStudioUiState> = _uiState.asStateFlow()
 
-    val savedApps: StateFlow<List<OrbitCodeApp>> = container.codeAppsStore.appsFlow
-        .catch { emit(emptyList()) }
+    val savedApps: StateFlow<List<OrbitCodeApp>> = (
+        if (currentUserId.isNullOrBlank()) container.codeAppsStore.appsFlow
+            .catch { emit(emptyList()) }
+        else container.firestoreRepo.observeCodeApps(currentUserId)
+            .catch { err ->
+                if (err is CancellationException && extractFirestore(err) == null) throw err
+                emit(emptyList())
+            }
+        )
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    init {
+        if (!currentUserId.isNullOrBlank()) {
+            viewModelScope.launch {
+                runCatching {
+                    val cloudApps = container.firestoreRepo.observeCodeApps(currentUserId).first()
+                    val cloudIds = cloudApps.map { it.id }.toSet()
+                    val localApps = container.codeAppsStore.appsFlow.first()
+                    localApps.filter { it.id !in cloudIds }.forEach { localApp ->
+                        container.firestoreRepo.saveCodeApp(localApp)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun extractFirestore(error: Throwable): FirebaseFirestoreException? =
+        generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+
+    private suspend fun persistApp(app: OrbitCodeApp) {
+        container.codeAppsStore.upsertApp(app)
+        if (!currentUserId.isNullOrBlank()) {
+            container.firestoreRepo.saveCodeApp(app)
+        }
+    }
+
+    private suspend fun removeApp(appId: String) {
+        container.codeAppsStore.deleteApp(appId)
+        if (!currentUserId.isNullOrBlank()) {
+            container.firestoreRepo.deleteCodeApp(appId)
+        }
+    }
 
     val catalogModels: StateFlow<List<AiModelDescriptor>> =
         container.localDb.aiModelDao().observeAll()
@@ -208,7 +250,7 @@ class CodeStudioViewModel(
                     versions = listOf(v1)
                 )
 
-                container.codeAppsStore.upsertApp(app)
+                persistApp(app)
                 _uiState.update {
                     it.copy(
                         isGenerating = false,
@@ -228,7 +270,9 @@ class CodeStudioViewModel(
                         memoryStore = container.memoryStore,
                         userMessage = prompt,
                         assistantReply = "App creada: ${app.title}. ${parsed.summary}",
-                        sourceLabel = "Auto · Code Studio"
+                        sourceLabel = "Auto · Code Studio",
+                        firestoreRepo = container.firestoreRepo,
+                        userId = currentUserId
                     )
                 }
             } catch (e: CancellationException) {
@@ -331,7 +375,7 @@ class CodeStudioViewModel(
                     versions = (currentApp.versions + newVersion).takeLast(15)
                 )
 
-                container.codeAppsStore.upsertApp(updated)
+                persistApp(updated)
                 _uiState.update {
                     it.copy(
                         isGenerating = false,
@@ -380,7 +424,7 @@ class CodeStudioViewModel(
                 htmlCode = clean,
                 timestampMillis = now
             )
-            container.codeAppsStore.upsertApp(
+            persistApp(
                 currentApp.copy(
                     htmlCode = clean,
                     updatedAtMillis = now,
@@ -402,7 +446,7 @@ class CodeStudioViewModel(
         val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
         viewModelScope.launch {
             val now = System.currentTimeMillis()
-            container.codeAppsStore.upsertApp(
+            persistApp(
                 currentApp.copy(
                     htmlCode = version.htmlCode,
                     updatedAtMillis = now
@@ -425,7 +469,7 @@ class CodeStudioViewModel(
         val clean = newTitle.trim().take(48)
         if (clean.isBlank()) return
         viewModelScope.launch {
-            container.codeAppsStore.upsertApp(
+            persistApp(
                 currentApp.copy(title = clean, updatedAtMillis = System.currentTimeMillis())
             )
             _uiState.update { it.copy(statusMessage = "Nombre actualizado a \"$clean\".") }
@@ -441,14 +485,14 @@ class CodeStudioViewModel(
                 createdAtMillis = now,
                 updatedAtMillis = now
             )
-            container.codeAppsStore.upsertApp(copyApp)
+            persistApp(copyApp)
             _uiState.update { it.copy(statusMessage = "Duplicada en Mis Apps: \"${copyApp.title}\".") }
         }
     }
 
     fun deleteApp(appId: String) {
         viewModelScope.launch {
-            container.codeAppsStore.deleteApp(appId)
+            removeApp(appId)
             _uiState.update { state ->
                 state.copy(
                     selectedAppId = if (state.selectedAppId == appId) null else state.selectedAppId,
@@ -490,7 +534,7 @@ class CodeStudioViewModel(
                     )
                 )
             )
-            container.codeAppsStore.upsertApp(imported)
+            persistApp(imported)
             _uiState.update {
                 it.copy(
                     selectedAppId = newId,
@@ -617,9 +661,12 @@ class CodeStudioViewModel(
     }
 
     companion object {
-        fun provideFactory(container: OrbitContainer): ViewModelProvider.Factory =
+        fun provideFactory(
+            container: OrbitContainer,
+            userId: String? = null
+        ): ViewModelProvider.Factory =
             viewModelFactory {
-                initializer { CodeStudioViewModel(container) }
+                initializer { CodeStudioViewModel(container, userId) }
             }
     }
 }

@@ -7,10 +7,12 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.atelier.AestheticPackage
 import com.example.core.OrbitContainer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -23,7 +25,8 @@ data class CustomizationUiNotice(
 
 @OptIn(FlowPreview::class)
 class OrbitCustomizationViewModel(
-    private val container: OrbitContainer
+    private val container: OrbitContainer,
+    private val currentUserId: String? = null
 ) : ViewModel() {
 
     private val _activeProfile = MutableStateFlow(OrbitPresetProfiles.cosmicGlass)
@@ -36,6 +39,8 @@ class OrbitCustomizationViewModel(
     val notice: StateFlow<CustomizationUiNotice> = _notice.asStateFlow()
 
     private var loadedFromStore = false
+    @Volatile
+    private var lastCloudActiveJson: String? = null
 
     init {
         viewModelScope.launch {
@@ -43,13 +48,90 @@ class OrbitCustomizationViewModel(
             _activeProfile.value = saved.activeProfile
             _customProfiles.value = saved.customProfiles
             loadedFromStore = true
+
+            val uid = currentUserId
+            if (!uid.isNullOrBlank()) {
+                launch {
+                    var seededActiveState = false
+                    container.firestoreRepo.observeCustomizationState(uid)
+                        .catch { error ->
+                            if (error is CancellationException) throw error
+                        }
+                        .collect { cloudDoc ->
+                            if (cloudDoc == null) {
+                                if (!seededActiveState) {
+                                    seededActiveState = true
+                                    val localCurrent = _activeProfile.value
+                                    lastCloudActiveJson = localCurrent.toJsonString()
+                                    container.firestoreRepo.saveCustomizationState(localCurrent)
+                                }
+                            } else {
+                                seededActiveState = true
+                                val parsed = OrbitThemeProfile.fromJsonString(
+                                    cloudDoc.activeProfileJson,
+                                    cloudDoc.activeProfileId
+                                )
+                                if (parsed != null) {
+                                    val normalized = parsed.toJsonString()
+                                    if (normalized != lastCloudActiveJson && normalized != _activeProfile.value.toJsonString()) {
+                                        lastCloudActiveJson = normalized
+                                        _activeProfile.value = parsed
+                                        container.customizationStore.saveActiveProfile(parsed)
+                                    } else {
+                                        lastCloudActiveJson = normalized
+                                    }
+                                }
+                            }
+                        }
+                }
+
+                launch {
+                    var seededCustomProfiles = false
+                    container.firestoreRepo.observeStyleProfiles(uid)
+                        .catch { error ->
+                            if (error is CancellationException) throw error
+                        }
+                        .collect { cloudDocs ->
+                            val parsedCloud = cloudDocs.mapNotNull { doc ->
+                                OrbitThemeProfile.fromJsonString(doc.profilePayloadJson, doc.id)?.copy(
+                                    id = doc.id,
+                                    name = doc.name.ifBlank { "Estilo ORBIT" },
+                                    description = doc.description,
+                                    isBuiltIn = false
+                                )
+                            }
+                            if (!seededCustomProfiles) {
+                                seededCustomProfiles = true
+                                val cloudIds = parsedCloud.map { it.id }.toSet()
+                                val localOnly = _customProfiles.value.filter { it.id !in cloudIds }
+                                if (localOnly.isNotEmpty()) {
+                                    localOnly.forEach { container.firestoreRepo.saveStyleProfile(it) }
+                                    val merged = parsedCloud + localOnly
+                                    _customProfiles.value = merged
+                                    container.customizationStore.saveCustomProfiles(merged)
+                                    return@collect
+                                }
+                            }
+                            _customProfiles.value = parsedCloud
+                            container.customizationStore.saveCustomProfiles(parsedCloud)
+                        }
+                }
+            }
         }
+
         viewModelScope.launch {
             _activeProfile
-                .debounce(220L)
+                .debounce(260L)
                 .collect { profile ->
                     if (loadedFromStore) {
                         container.customizationStore.saveActiveProfile(profile)
+                        if (!currentUserId.isNullOrBlank()) {
+                            val json = profile.toJsonString()
+                            if (json != lastCloudActiveJson) {
+                                lastCloudActiveJson = json
+                                container.firestoreRepo.saveCustomizationState(profile)
+                            }
+                        }
                     }
                 }
         }
@@ -267,6 +349,11 @@ class OrbitCustomizationViewModel(
         viewModelScope.launch {
             container.customizationStore.saveActiveProfile(saved)
             container.customizationStore.saveCustomProfiles(updatedList)
+            if (!currentUserId.isNullOrBlank()) {
+                lastCloudActiveJson = saved.toJsonString()
+                container.firestoreRepo.saveCustomizationState(saved)
+                container.firestoreRepo.saveStyleProfile(saved)
+            }
         }
         postNotice("Perfil '$cleanName' guardado.")
     }
@@ -284,6 +371,11 @@ class OrbitCustomizationViewModel(
         viewModelScope.launch {
             container.customizationStore.saveActiveProfile(blank)
             container.customizationStore.saveCustomProfiles(updatedList)
+            if (!currentUserId.isNullOrBlank()) {
+                lastCloudActiveJson = blank.toJsonString()
+                container.firestoreRepo.saveCustomizationState(blank)
+                container.firestoreRepo.saveStyleProfile(blank)
+            }
         }
         postNotice("Tema '${blank.name}' creado y activado.")
     }
@@ -300,6 +392,11 @@ class OrbitCustomizationViewModel(
         viewModelScope.launch {
             container.customizationStore.saveActiveProfile(copy)
             container.customizationStore.saveCustomProfiles(updatedList)
+            if (!currentUserId.isNullOrBlank()) {
+                lastCloudActiveJson = copy.toJsonString()
+                container.firestoreRepo.saveCustomizationState(copy)
+                container.firestoreRepo.saveStyleProfile(copy)
+            }
         }
         postNotice("Duplicado como '${copy.name}'.")
     }
@@ -309,6 +406,9 @@ class OrbitCustomizationViewModel(
         _customProfiles.value = updatedList
         viewModelScope.launch {
             container.customizationStore.saveCustomProfiles(updatedList)
+            if (!currentUserId.isNullOrBlank()) {
+                container.firestoreRepo.deleteStyleProfile(id)
+            }
         }
         postNotice("Perfil eliminado.")
     }
@@ -328,6 +428,11 @@ class OrbitCustomizationViewModel(
         viewModelScope.launch {
             container.customizationStore.saveActiveProfile(unique)
             container.customizationStore.saveCustomProfiles(updatedList)
+            if (!currentUserId.isNullOrBlank()) {
+                lastCloudActiveJson = unique.toJsonString()
+                container.firestoreRepo.saveCustomizationState(unique)
+                container.firestoreRepo.saveStyleProfile(unique)
+            }
         }
         postNotice("Tema '${unique.name}' importado y aplicado.")
     }
@@ -341,9 +446,12 @@ class OrbitCustomizationViewModel(
     }
 
     companion object {
-        fun provideFactory(container: OrbitContainer): ViewModelProvider.Factory =
+        fun provideFactory(
+            container: OrbitContainer,
+            userId: String? = null
+        ): ViewModelProvider.Factory =
             viewModelFactory {
-                initializer { OrbitCustomizationViewModel(container) }
+                initializer { OrbitCustomizationViewModel(container, userId) }
             }
     }
 }

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.OrbitContainer
+import com.example.core.ai.OrbitDocumentAttachment
 import com.example.core.ai.SmartMemoryEngine
 import com.example.core.ai.SmartMemoryUpdateEvent
 import com.example.core.firebase.IntelligenceConversation
@@ -73,6 +74,7 @@ data class IntelligenceUiState(
     val pipelineStatus: String? = null,
     val errorMessage: String? = null,
     val attachedImages: List<Bitmap> = emptyList(),
+    val attachedDocuments: List<OrbitDocumentAttachment> = emptyList(),
     val finderLoading: Boolean = false,
     val finderResults: List<ModelFinderRecommendation> = emptyList(),
     val finderError: String? = null,
@@ -105,7 +107,7 @@ val builtInGeminiModels = listOf(
         promptPricePerMillion = 0.0,
         completionPricePerMillion = 0.0,
         supportsVision = true,
-        supportsFiles = false,
+        supportsFiles = true,
         supportsTools = false,
         modalityLabel = "text+image->text"
     ),
@@ -317,7 +319,7 @@ class IntelligenceViewModel(
 
     fun addImageAttachment(bitmap: Bitmap) {
         _uiState.update { state ->
-            state.copy(attachedImages = (state.attachedImages + bitmap).take(3))
+            state.copy(attachedImages = (state.attachedImages + bitmap).take(3), errorMessage = null)
         }
     }
 
@@ -325,6 +327,29 @@ class IntelligenceViewModel(
         _uiState.update { state ->
             state.copy(attachedImages = state.attachedImages.filterIndexed { i, _ -> i != index })
         }
+    }
+
+    fun addDocumentAttachment(doc: OrbitDocumentAttachment) {
+        _uiState.update { state ->
+            val deduped = state.attachedDocuments.filterNot {
+                it.fileName == doc.fileName && it.sizeBytes == doc.sizeBytes
+            }
+            if (deduped.size >= 3) {
+                state.copy(errorMessage = "Puedes adjuntar máximo 3 documentos por mensaje.")
+            } else {
+                state.copy(attachedDocuments = deduped + doc, errorMessage = null)
+            }
+        }
+    }
+
+    fun removeDocumentAttachment(index: Int) {
+        _uiState.update { state ->
+            state.copy(attachedDocuments = state.attachedDocuments.filterIndexed { i, _ -> i != index })
+        }
+    }
+
+    fun showAttachmentError(message: String) {
+        _uiState.update { it.copy(errorMessage = message) }
     }
 
     fun selectConversation(conversation: IntelligenceConversation) {
@@ -500,6 +525,7 @@ class IntelligenceViewModel(
                 explicitMode = explicitMode,
                 model = model,
                 bitmaps = emptyList(),
+                documents = emptyList(),
                 historyPairs = historyWithoutTail,
                 temperature = state.temperature,
                 maxTokens = state.maxTokens,
@@ -520,6 +546,9 @@ class IntelligenceViewModel(
         viewModelScope.launch {
             val added = container.memoryStore.addManualMemory(content = content, category = category)
             if (added != null) {
+                if (!currentUserId.isNullOrBlank()) {
+                    container.firestoreRepo.saveSmartMemory(added)
+                }
                 _uiState.update {
                     it.copy(lastMemoryEvent = SmartMemoryUpdateEvent(addedContents = listOf(added.content)))
                 }
@@ -529,56 +558,80 @@ class IntelligenceViewModel(
 
     fun updateSmartMemory(id: String, content: String, category: MemoryCategory) {
         viewModelScope.launch {
-            container.memoryStore.updateMemoryContent(id, content, category)
+            val updated = container.memoryStore.updateMemoryContent(id, content, category)
+            if (updated != null && !currentUserId.isNullOrBlank()) {
+                container.firestoreRepo.saveSmartMemory(updated)
+            }
         }
     }
 
     fun toggleMemoryPin(id: String) {
         viewModelScope.launch {
-            container.memoryStore.togglePin(id)
+            val toggled = container.memoryStore.togglePin(id)
+            if (toggled != null && !currentUserId.isNullOrBlank()) {
+                container.firestoreRepo.saveSmartMemory(toggled)
+            }
         }
     }
 
     fun deleteSmartMemory(id: String) {
         viewModelScope.launch {
             container.memoryStore.deleteMemory(id)
+            if (!currentUserId.isNullOrBlank()) {
+                container.firestoreRepo.deleteSmartMemory(id)
+            }
         }
     }
 
     fun clearAllSmartMemories() {
         viewModelScope.launch {
             container.memoryStore.clearAllMemories()
+            if (!currentUserId.isNullOrBlank()) {
+                container.firestoreRepo.clearAllSmartMemories()
+            }
             _uiState.update { it.copy(lastMemoryEvent = null) }
         }
     }
 
     fun setAutoMemoryEnabled(enabled: Boolean) {
         viewModelScope.launch {
-            container.memoryStore.updateConfig { it.copy(autoMemoryEnabled = enabled) }
+            val updated = container.memoryStore.updateConfig { it.copy(autoMemoryEnabled = enabled) }
+            if (!currentUserId.isNullOrBlank()) {
+                container.firestoreRepo.saveSmartMemoryConfig(updated)
+            }
         }
     }
 
     fun setUseMemoryInConversations(enabled: Boolean) {
         viewModelScope.launch {
-            container.memoryStore.updateConfig { it.copy(useMemoryInConversations = enabled) }
+            val updated = container.memoryStore.updateConfig { it.copy(useMemoryInConversations = enabled) }
+            if (!currentUserId.isNullOrBlank()) {
+                container.firestoreRepo.saveSmartMemoryConfig(updated)
+            }
         }
     }
 
     fun saveGlobalPromptConfig(prompt: String, enabled: Boolean, applyToSingulus: Boolean) {
         viewModelScope.launch {
-            container.memoryStore.updateConfig {
+            val updated = container.memoryStore.updateConfig {
                 it.copy(
                     globalPrompt = prompt.trim(),
                     globalPromptEnabled = enabled,
                     applyGlobalPromptToSingulus = applyToSingulus
                 )
             }
+            if (!currentUserId.isNullOrBlank()) {
+                container.firestoreRepo.saveSmartMemoryConfig(updated)
+            }
         }
     }
 
     fun setApplyGlobalPromptToSingulus(apply: Boolean) {
         viewModelScope.launch {
-            container.memoryStore.updateConfig { it.copy(applyGlobalPromptToSingulus = apply) }
+            val updated = container.memoryStore.updateConfig { it.copy(applyGlobalPromptToSingulus = apply) }
+            if (!currentUserId.isNullOrBlank()) {
+                container.firestoreRepo.saveSmartMemoryConfig(updated)
+            }
         }
     }
 
@@ -598,16 +651,35 @@ class IntelligenceViewModel(
     }
 
     fun sendMessage(rawPrompt: String) {
-        val trimmed = rawPrompt.trim()
-        if (trimmed.isBlank() || _uiState.value.isGenerating) return
-
         val state = _uiState.value
-        val model = state.selectedModel
+        val rawTrimmed = rawPrompt.trim()
         val bitmaps = state.attachedImages
+        val documents = state.attachedDocuments
+        val hasAnyAttachment = bitmaps.isNotEmpty() || documents.isNotEmpty()
+        if ((rawTrimmed.isBlank() && !hasAnyAttachment) || state.isGenerating) return
+
+        val effectivePrompt = rawTrimmed.ifBlank {
+            when {
+                documents.isNotEmpty() && bitmaps.isNotEmpty() -> "Analiza los archivos e imágenes adjuntas."
+                documents.isNotEmpty() -> "Analiza los documentos adjuntos."
+                else -> "Analiza las imágenes adjuntas."
+            }
+        }
+
+        val model = state.selectedModel
 
         if (bitmaps.isNotEmpty() && !model.supportsVision) {
             _uiState.update {
                 it.copy(errorMessage = "${model.name} no admite adjuntos visuales. Selecciona un modelo multimodal.")
+            }
+            return
+        }
+
+        if (documents.any { it.isPdf } && !model.supportsFiles) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = "${model.name} no admite archivos PDF nativos. Selecciona Gemini integrado o un modelo compatible con archivos."
+                )
             }
             return
         }
@@ -621,7 +693,7 @@ class IntelligenceViewModel(
             return
         }
 
-        val (explicitMode, cleanQuery) = detectCommandPreview(trimmed)
+        val (explicitMode, cleanQuery) = detectCommandPreview(effectivePrompt)
         if (explicitMode != null && cleanQuery.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Escribe una consulta después de ${explicitMode.command}.") }
             return
@@ -648,6 +720,13 @@ class IntelligenceViewModel(
             }
         }
 
+        val displayMessage = if (documents.isEmpty()) {
+            effectivePrompt
+        } else {
+            val docLine = "📎 ${documents.joinToString(", ") { it.fileName }}"
+            if (rawTrimmed.isBlank()) docLine else "$rawTrimmed\n\n$docLine"
+        }
+
         generationJob?.cancel()
         generationJob = viewModelScope.launch {
             _uiState.update {
@@ -657,16 +736,18 @@ class IntelligenceViewModel(
                     errorMessage = null,
                     lastFailedPrompt = null,
                     attachedImages = emptyList(),
+                    attachedDocuments = emptyList(),
                     pipelineStatus = if (explicitMode != null) "Preparando ${explicitMode.label} en Tavily..." else "Conectando con ${model.name}..."
                 )
             }
 
             try {
                 // Ensure conversation exists (Firestore when signed in, DataStore when guest)
+                val defaultTitle = documents.firstOrNull()?.fileName?.take(48) ?: "Sesión ORBIT"
                 val convId = state.activeConversationId ?: run {
                     val created = if (currentUserId.isNullOrBlank()) {
                         container.intelligenceStore.createConversation(
-                            title = cleanQuery.take(48).ifBlank { "Sesión local ORBIT" },
+                            title = cleanQuery.take(48).ifBlank { defaultTitle },
                             modelId = model.id,
                             modelName = model.name,
                             provider = model.provider,
@@ -675,7 +756,7 @@ class IntelligenceViewModel(
                         )
                     } else {
                         container.firestoreRepo.createConversation(
-                            title = cleanQuery.take(48).ifBlank { "Sesión ORBIT" },
+                            title = cleanQuery.take(48).ifBlank { defaultTitle },
                             modelId = model.id,
                             modelName = model.name,
                             provider = model.provider,
@@ -692,14 +773,14 @@ class IntelligenceViewModel(
                     container.intelligenceStore.appendMessage(
                         conversationId = convId,
                         role = "user",
-                        content = trimmed,
+                        content = displayMessage,
                         modelId = model.id,
                         modelName = model.name,
                         provider = model.provider,
                         searchMode = "none",
                         searchTokensSpent = 0L,
                         sourcesJson = "[]",
-                        hasAttachment = bitmaps.isNotEmpty(),
+                        hasAttachment = hasAnyAttachment,
                         tokensDelta = 0L,
                         costDeltaUsd = 0.0
                     )
@@ -707,14 +788,14 @@ class IntelligenceViewModel(
                     container.firestoreRepo.appendMessageAndUpdateConversation(
                         conversationId = convId,
                         role = "user",
-                        content = trimmed,
+                        content = displayMessage,
                         modelId = model.id,
                         modelName = model.name,
                         provider = model.provider,
                         searchMode = explicitMode?.firestoreMode ?: "none",
                         searchTokensSpent = 0L,
                         sourcesJson = "[]",
-                        hasAttachment = bitmaps.isNotEmpty(),
+                        hasAttachment = hasAnyAttachment,
                         tokensDelta = 0L,
                         costDeltaUsd = 0.0
                     ).getOrThrow()
@@ -723,11 +804,12 @@ class IntelligenceViewModel(
                 val historyPairs = activeMessages.value.takeLast(12).map { it.role to it.content }
                 executeAssistantTurn(
                     convId = convId,
-                    trimmedUserPrompt = trimmed,
+                    trimmedUserPrompt = effectivePrompt,
                     cleanQuery = cleanQuery,
                     explicitMode = explicitMode,
                     model = model,
                     bitmaps = bitmaps,
+                    documents = documents,
                     historyPairs = historyPairs,
                     temperature = state.temperature,
                     maxTokens = state.maxTokens,
@@ -742,7 +824,7 @@ class IntelligenceViewModel(
                         isGenerating = false,
                         streamingText = "",
                         pipelineStatus = null,
-                        lastFailedPrompt = trimmed,
+                        lastFailedPrompt = effectivePrompt,
                         errorMessage = e.localizedMessage ?: "Error al procesar la solicitud."
                     )
                 }
@@ -757,6 +839,7 @@ class IntelligenceViewModel(
         explicitMode: TavilySearchMode?,
         model: AiModelDescriptor,
         bitmaps: List<Bitmap>,
+        documents: List<OrbitDocumentAttachment>,
         historyPairs: List<Pair<String, String>>,
         temperature: Double,
         maxTokens: Int,
@@ -832,6 +915,7 @@ class IntelligenceViewModel(
                     history = historyPairs,
                     userMessage = enrichedPrompt,
                     attachedBitmaps = bitmaps,
+                    attachedDocuments = documents,
                     temperature = temperature.toFloat(),
                     maxTokens = maxTokens
                 ).collect { partial ->
@@ -846,6 +930,7 @@ class IntelligenceViewModel(
                     history = historyPairs,
                     userPrompt = enrichedPrompt,
                     attachedBitmaps = bitmaps,
+                    attachedDocuments = documents,
                     temperature = temperature,
                     maxTokens = maxTokens,
                     allowAutonomousTavilyTool = explicitMode == null && autonomousSearchEnabled,
@@ -922,7 +1007,9 @@ class IntelligenceViewModel(
                         memoryStore = container.memoryStore,
                         userMessage = cleanQuery,
                         assistantReply = finalReply,
-                        sourceLabel = "Auto · Chat"
+                        sourceLabel = "Auto · Chat",
+                        firestoreRepo = container.firestoreRepo,
+                        userId = currentUserId
                     )
                     if (event != null) {
                         _uiState.update { it.copy(lastMemoryEvent = event) }

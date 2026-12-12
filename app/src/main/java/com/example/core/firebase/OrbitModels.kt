@@ -145,3 +145,108 @@ data class OrbitCollectionItem(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class OrbitCodeAppDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val description: String = "",
+    val htmlCode: String = "",
+    val modelId: String = "gemini-4-hydrogen",
+    val modelName: String = "Gemini 4 Hydrogen",
+    val aestheticName: String = "ORBIT",
+    val versionsJson: String = "[]",
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SmartMemoryDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val content: String = "",
+    val category: String = "FACT",
+    val source: String = "Auto · Chat",
+    val importance: Long = 3L,
+    val pinned: Boolean = false,
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SmartMemoryConfigDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val autoMemoryEnabled: Boolean = true,
+    val useMemoryInConversations: Boolean = true,
+    val globalPromptEnabled: Boolean = true,
+    val globalPrompt: String = "",
+    val applyGlobalPromptToSingulus: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CustomizationStateDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val activeProfileId: String = "",
+    val activeProfileJson: String = "{}",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StyleProfileDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val description: String = "",
+    val profilePayloadJson: String = "{}",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PosterDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val collectionId: String = "",
+    val favorite: Boolean = false,
+    val activeRevisionId: String = "",
+    val creativeMode: String = "CULTURAL",
+    val aestheticSummary: String = "",
+    val revisionsJson: String = "[]",
+    val previewThumbBase64: String = "",
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PosterCollectionDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val description: String = "",
+    val accentHex: String = "#0084E8",
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+

@@ -50,10 +50,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
@@ -125,6 +127,8 @@ import com.example.atelier.drawAestheticFrameSurface
 import com.example.atelier.effectiveHardShadowDp
 import com.example.atelier.extraBottomPaddingDp
 import com.example.atelier.extraTopPaddingDp
+import com.example.core.ai.DocumentAttachmentHelper
+import com.example.core.ai.OrbitDocumentAttachment
 import com.example.core.firebase.IntelligenceConversation
 import com.example.core.firebase.IntelligenceMessage
 import com.example.core.local.SmartMemoryConfig
@@ -146,6 +150,8 @@ fun FocusedChatWorkspace(
     onComposerChange: (String) -> Unit,
     onAttachImage: () -> Unit,
     onRemoveImage: (Int) -> Unit,
+    onAttachDocument: () -> Unit,
+    onRemoveDocument: (Int) -> Unit,
     onSend: () -> Unit,
     onStopGeneration: () -> Unit,
     onRegenerateLast: () -> Unit,
@@ -282,38 +288,61 @@ fun FocusedChatWorkspace(
             }
         }
 
-        // Attached images preview strip
-        AnimatedVisibility(visible = uiState.attachedImages.isNotEmpty()) {
-            Row(
+        // Attached images & documents preview strip
+        AnimatedVisibility(visible = uiState.attachedImages.isNotEmpty() || uiState.attachedDocuments.isNotEmpty()) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                uiState.attachedImages.forEachIndexed { idx, bmp ->
-                    Box(modifier = Modifier.size(56.dp)) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Imagen adjunta",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(aes.chipShape())
-                                .border(1.2.dp, accent, aes.chipShape())
-                        )
-                        IconButton(
-                            onClick = { onRemoveImage(idx) },
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .size(22.dp)
-                                .background(c.background.copy(alpha = 0.78f), CircleShape)
-                        ) {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Quitar imagen",
-                                tint = c.textPrimary,
-                                modifier = Modifier.size(13.dp)
+                if (uiState.attachedDocuments.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        uiState.attachedDocuments.forEachIndexed { idx, doc ->
+                            AttachedDocumentChip(
+                                doc = doc,
+                                accent = accent,
+                                onRemove = { onRemoveDocument(idx) }
                             )
+                        }
+                    }
+                }
+                if (uiState.attachedImages.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        uiState.attachedImages.forEachIndexed { idx, bmp ->
+                            Box(modifier = Modifier.size(56.dp)) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "Imagen adjunta",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(aes.chipShape())
+                                        .border(1.2.dp, accent, aes.chipShape())
+                                )
+                                IconButton(
+                                    onClick = { onRemoveImage(idx) },
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(22.dp)
+                                        .background(c.background.copy(alpha = 0.78f), CircleShape)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Quitar imagen",
+                                        tint = c.textPrimary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -325,14 +354,71 @@ fun FocusedChatWorkspace(
             value = composerText,
             onValueChange = onComposerChange,
             supportsVision = uiState.selectedModel.supportsVision,
+            hasAttachments = uiState.attachedImages.isNotEmpty() || uiState.attachedDocuments.isNotEmpty(),
             isGenerating = uiState.isGenerating,
             accent = accent,
             onAttachImage = onAttachImage,
+            onAttachDocument = onAttachDocument,
             onSend = onSend,
             onStopGeneration = onStopGeneration
         )
 
         Spacer(Modifier.height(6.dp))
+    }
+}
+
+@Composable
+internal fun AttachedDocumentChip(
+    doc: OrbitDocumentAttachment,
+    accent: Color,
+    onRemove: () -> Unit
+) {
+    val aes = LocalOrbitAesthetic.current
+    val c = aes.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .clip(aes.chipShape())
+            .background(c.surfaceElevated.copy(alpha = 0.92f))
+            .border(1.dp, accent.copy(alpha = 0.72f), aes.chipShape())
+            .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+            .testTag("intelligence_attached_document_chip")
+    ) {
+        Icon(
+            Icons.Default.Description,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(16.dp)
+        )
+        Column(modifier = Modifier.widthIn(max = 170.dp)) {
+            Text(
+                text = doc.fileName,
+                style = MaterialTheme.typography.labelMedium,
+                color = c.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${doc.extensionLabel} · ${DocumentAttachmentHelper.formatHumanSize(doc.sizeBytes)}",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = accent,
+                maxLines = 1
+            )
+        }
+        IconButton(
+            onClick = onRemove,
+            modifier = Modifier
+                .size(28.dp)
+                .testTag("intelligence_remove_document_button")
+        ) {
+            Icon(
+                Icons.Default.Close,
+                contentDescription = "Quitar documento ${doc.fileName}",
+                tint = c.textSecondary,
+                modifier = Modifier.size(14.dp)
+            )
+        }
     }
 }
 
@@ -1213,9 +1299,11 @@ private fun FocusedChatComposer(
     value: String,
     onValueChange: (String) -> Unit,
     supportsVision: Boolean,
+    hasAttachments: Boolean,
     isGenerating: Boolean,
     accent: Color,
     onAttachImage: () -> Unit,
+    onAttachDocument: () -> Unit,
     onSend: () -> Unit,
     onStopGeneration: () -> Unit
 ) {
@@ -1236,7 +1324,7 @@ private fun FocusedChatComposer(
         }
     }
 
-    val sendEnabled = value.isNotBlank() && !isGenerating
+    val sendEnabled = (value.isNotBlank() || hasAttachments) && !isGenerating
     val actionEnabled = isGenerating || sendEnabled
     val sendInteraction = remember { MutableInteractionSource() }
     val sendPressed by sendInteraction.collectIsPressedAsState()
@@ -1282,12 +1370,12 @@ private fun FocusedChatComposer(
                     frameStyle = effectiveFrame,
                     colors = c,
                     global = g,
-                    accent = if (value.isNotBlank()) accent else c.border,
+                    accent = if (value.isNotBlank() || hasAttachments) accent else c.border,
                     shape = composerShape
                 )
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             IconButton(
                 onClick = onAttachImage,
@@ -1300,6 +1388,20 @@ private fun FocusedChatComposer(
                     Icons.Default.Image,
                     contentDescription = "Adjuntar imagen",
                     tint = if (supportsVision) accent else c.textSecondary.copy(alpha = 0.38f)
+                )
+            }
+
+            IconButton(
+                onClick = onAttachDocument,
+                enabled = !isGenerating,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("intelligence_attach_document_button")
+            ) {
+                Icon(
+                    Icons.Default.AttachFile,
+                    contentDescription = "Adjuntar documento",
+                    tint = if (!isGenerating) accent else c.textSecondary.copy(alpha = 0.38f)
                 )
             }
 

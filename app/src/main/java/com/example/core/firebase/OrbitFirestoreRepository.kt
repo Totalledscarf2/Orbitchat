@@ -761,4 +761,647 @@ class OrbitFirestoreRepository(
             Result.failure(e)
         }
     }
+
+    private fun sanitizeDocId(rawId: String, fallbackPrefix: String): String =
+        rawId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            .take(100)
+            .ifBlank { "${fallbackPrefix}_${System.currentTimeMillis()}" }
+
+    // --- CODE STUDIO APPS ---
+    fun observeCodeApps(uid: String): Flow<List<com.example.core.local.OrbitCodeApp>> = flow {
+        val path = "users/$uid/code_apps"
+        emitAll(
+            db.collection("users").document(uid).collection("code_apps")
+                .orderBy("updatedAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(OrbitCodeAppDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .mapNotNull { it.toOrbitCodeApp() }
+                        .sortedByDescending { it.updatedAtMillis }
+                }
+                .handleFirestoreStreamError(uid, path)
+        )
+    }
+
+    suspend fun saveCodeApp(app: com.example.core.local.OrbitCodeApp): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val safeId = sanitizeDocId(app.id, "app")
+        val docRef = db.collection("users").document(uid).collection("code_apps").document(safeId)
+        return try {
+            val cleanHtml = app.htmlCode.take(350_000).ifBlank { "<!DOCTYPE html><html></html>" }
+            val versionsJson = encodeCappedVersionsJson(app.versions)
+            val cleanTitle = app.title.take(120).ifBlank { "App sin título" }
+            val cleanDesc = app.description.take(500)
+            val cleanModelId = app.modelId.take(120).ifBlank { "gemini-4-hydrogen" }
+            val cleanModelName = app.modelName.take(120).ifBlank { "Gemini 4 Hydrogen" }
+            val cleanAesthetic = app.aestheticName.take(100)
+            val createdMillis = app.createdAtMillis.coerceAtLeast(0L)
+            val updatedMillis = app.updatedAtMillis.coerceAtLeast(0L)
+
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "title" to cleanTitle,
+                        "description" to cleanDesc,
+                        "htmlCode" to cleanHtml,
+                        "modelId" to cleanModelId,
+                        "modelName" to cleanModelName,
+                        "aestheticName" to cleanAesthetic,
+                        "versionsJson" to versionsJson,
+                        "createdAtMillis" to createdMillis,
+                        "updatedAtMillis" to updatedMillis,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "title" to cleanTitle,
+                        "description" to cleanDesc,
+                        "htmlCode" to cleanHtml,
+                        "modelId" to cleanModelId,
+                        "modelName" to cleanModelName,
+                        "aestheticName" to cleanAesthetic,
+                        "versionsJson" to versionsJson,
+                        "createdAtMillis" to createdMillis,
+                        "updatedAtMillis" to updatedMillis,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(safeId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCodeApp(appId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val safeId = sanitizeDocId(appId, "app")
+        val docRef = db.collection("users").document(uid).collection("code_apps").document(safeId)
+        return try {
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    private fun encodeCappedVersionsJson(versions: List<com.example.core.local.OrbitCodeAppVersion>): String {
+        var subset = versions.takeLast(10)
+        while (subset.isNotEmpty()) {
+            val arr = org.json.JSONArray(subset.map { it.toJson() }).toString()
+            if (arr.length <= 420_000) return arr
+            subset = subset.drop(1)
+        }
+        return "[]"
+    }
+
+    // --- SMART MEMORIES & GLOBAL PROMPT CONFIG ---
+    fun observeSmartMemories(uid: String): Flow<List<com.example.core.local.SmartMemoryEntry>> = flow {
+        val path = "users/$uid/smart_memories"
+        emitAll(
+            db.collection("users").document(uid).collection("smart_memories")
+                .orderBy("updatedAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(SmartMemoryDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .mapNotNull { it.toSmartMemoryEntry() }
+                        .sortedWith(
+                            compareByDescending<com.example.core.local.SmartMemoryEntry> { it.pinned }
+                                .thenByDescending { it.updatedAtMillis }
+                        )
+                }
+                .handleFirestoreStreamError(uid, path)
+        )
+    }
+
+    suspend fun saveSmartMemory(entry: com.example.core.local.SmartMemoryEntry): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val safeId = sanitizeDocId(entry.id, "smem")
+        val docRef = db.collection("users").document(uid).collection("smart_memories").document(safeId)
+        return try {
+            val cleanContent = entry.content.trim().take(400).ifBlank { "Memoria" }
+            val cleanCategory = entry.category.name
+            val cleanSource = entry.source.take(80)
+            val cleanImportance = entry.importance.toLong().coerceIn(1L, 5L)
+            val createdMillis = entry.createdAtMillis.coerceAtLeast(0L)
+            val updatedMillis = entry.updatedAtMillis.coerceAtLeast(0L)
+
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "content" to cleanContent,
+                        "category" to cleanCategory,
+                        "source" to cleanSource,
+                        "importance" to cleanImportance,
+                        "pinned" to entry.pinned,
+                        "updatedAtMillis" to updatedMillis,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "content" to cleanContent,
+                        "category" to cleanCategory,
+                        "source" to cleanSource,
+                        "importance" to cleanImportance,
+                        "pinned" to entry.pinned,
+                        "createdAtMillis" to createdMillis,
+                        "updatedAtMillis" to updatedMillis,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(safeId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSmartMemory(memoryId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val safeId = sanitizeDocId(memoryId, "smem")
+        val docRef = db.collection("users").document(uid).collection("smart_memories").document(safeId)
+        return try {
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearAllSmartMemories(): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val colRef = db.collection("users").document(uid).collection("smart_memories")
+        return try {
+            val snap = colRef.get().await()
+            if (!snap.isEmpty) {
+                snap.documents.chunked(400).forEach { chunk ->
+                    db.runBatch { batch ->
+                        chunk.forEach { batch.delete(it.reference) }
+                    }.await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, colRef.path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeSmartMemoryConfig(uid: String): Flow<com.example.core.local.SmartMemoryConfig?> = flow {
+        val path = "users/$uid/preferences/smart_memory_config"
+        emitAll(
+            db.collection("users").document(uid)
+                .collection("preferences").document("smart_memory_config")
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else snap.toObject(SmartMemoryConfigDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.toSmartMemoryConfig()
+                }
+                .handleFirestoreStreamError(uid, path)
+        )
+    }
+
+    suspend fun saveSmartMemoryConfig(config: com.example.core.local.SmartMemoryConfig): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val docRef = db.collection("users").document(uid)
+            .collection("preferences").document("smart_memory_config")
+        return try {
+            val cleanPrompt = config.globalPrompt.take(4000)
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "autoMemoryEnabled" to config.autoMemoryEnabled,
+                        "useMemoryInConversations" to config.useMemoryInConversations,
+                        "globalPromptEnabled" to config.globalPromptEnabled,
+                        "globalPrompt" to cleanPrompt,
+                        "applyGlobalPromptToSingulus" to config.applyGlobalPromptToSingulus,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "autoMemoryEnabled" to config.autoMemoryEnabled,
+                        "useMemoryInConversations" to config.useMemoryInConversations,
+                        "globalPromptEnabled" to config.globalPromptEnabled,
+                        "globalPrompt" to cleanPrompt,
+                        "applyGlobalPromptToSingulus" to config.applyGlobalPromptToSingulus,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    // --- CUSTOMIZATION / ESTILO CLOUD SYNC ---
+    fun observeCustomizationState(uid: String): Flow<CustomizationStateDoc?> = flow {
+        val path = "users/$uid/preferences/customization_state"
+        emitAll(
+            db.collection("users").document(uid)
+                .collection("preferences").document("customization_state")
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else snap.toObject(CustomizationStateDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .handleFirestoreStreamError(uid, path)
+        )
+    }
+
+    suspend fun saveCustomizationState(profile: com.example.customization.OrbitThemeProfile): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val docRef = db.collection("users").document(uid)
+            .collection("preferences").document("customization_state")
+        return try {
+            val activeId = profile.id.take(100).ifBlank { "active" }
+            val activeJson = profile.toJsonString().take(200_000)
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "activeProfileId" to activeId,
+                        "activeProfileJson" to activeJson,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "activeProfileId" to activeId,
+                        "activeProfileJson" to activeJson,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeStyleProfiles(uid: String): Flow<List<StyleProfileDoc>> = flow {
+        val path = "users/$uid/style_profiles"
+        emitAll(
+            db.collection("users").document(uid).collection("style_profiles")
+                .orderBy("updatedAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { it.toObjects(StyleProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .handleFirestoreStreamError(uid, path)
+        )
+    }
+
+    suspend fun saveStyleProfile(profile: com.example.customization.OrbitThemeProfile): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val safeId = sanitizeDocId(profile.id, "style")
+        val docRef = db.collection("users").document(uid).collection("style_profiles").document(safeId)
+        return try {
+            val cleanName = profile.name.take(100).ifBlank { "Estilo ORBIT" }
+            val cleanDesc = profile.description.take(300)
+            val payloadJson = profile.toJsonString().take(200_000)
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "name" to cleanName,
+                        "description" to cleanDesc,
+                        "profilePayloadJson" to payloadJson,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "name" to cleanName,
+                        "description" to cleanDesc,
+                        "profilePayloadJson" to payloadJson,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(safeId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStyleProfile(profileId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val safeId = sanitizeDocId(profileId, "style")
+        val docRef = db.collection("users").document(uid).collection("style_profiles").document(safeId)
+        return try {
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    // --- ATELIER POSTERS STUDIO CLOUD SYNC ---
+    fun observePosters(uid: String): Flow<List<com.example.posters.PosterProject>> = flow {
+        val path = "users/$uid/posters"
+        emitAll(
+            db.collection("users").document(uid).collection("posters")
+                .orderBy("updatedAtMillis", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(PosterDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .mapNotNull { it.toPosterProject() }
+                }
+                .handleFirestoreStreamError(uid, path)
+        )
+    }
+
+    suspend fun savePoster(
+        project: com.example.posters.PosterProject,
+        previewThumbBase64: String = ""
+    ): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val safeId = sanitizeDocId(project.id, "poster")
+        val docRef = db.collection("users").document(uid).collection("posters").document(safeId)
+        return try {
+            val cleanTitle = project.title.take(140).ifBlank { "Nuevo Póster" }
+            val cleanCollectionId = if (project.collectionId.isBlank()) "" else sanitizeDocId(project.collectionId, "pcol")
+            val activeRev = project.activeRevision ?: project.revisions.lastOrNull()
+            val activeRevId = (activeRev?.id ?: project.activeRevisionId).take(128).ifBlank { "rev_1" }
+            val creativeMode = (activeRev?.brief?.creativeMode?.name ?: "CULTURAL")
+            val aestheticSummary = (activeRev?.brief?.aestheticBindings?.joinToString(" + ") { it.aestheticName } ?: "Atelier")
+                .take(200)
+
+            var serializedRevs = org.json.JSONArray(project.revisions.takeLast(12).map { it.toJsonObject() }).toString()
+            if (serializedRevs.length > 440_000) {
+                serializedRevs = org.json.JSONArray(project.revisions.takeLast(4).map { it.toJsonObject() }).toString()
+            }
+            if (serializedRevs.length > 440_000) {
+                serializedRevs = activeRev?.let { org.json.JSONArray(listOf(it.toJsonObject())).toString() } ?: "[]"
+            }
+            val safeThumb = previewThumbBase64.take(240_000)
+            val createdMillis = project.createdAtMillis.coerceAtLeast(0L)
+            val updatedMillis = project.updatedAtMillis.coerceAtLeast(createdMillis)
+
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "title" to cleanTitle,
+                        "collectionId" to cleanCollectionId,
+                        "favorite" to project.favorite,
+                        "activeRevisionId" to activeRevId,
+                        "creativeMode" to creativeMode,
+                        "aestheticSummary" to aestheticSummary,
+                        "revisionsJson" to serializedRevs,
+                        "previewThumbBase64" to safeThumb,
+                        "createdAtMillis" to createdMillis,
+                        "updatedAtMillis" to updatedMillis,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "title" to cleanTitle,
+                        "collectionId" to cleanCollectionId,
+                        "favorite" to project.favorite,
+                        "activeRevisionId" to activeRevId,
+                        "creativeMode" to creativeMode,
+                        "aestheticSummary" to aestheticSummary,
+                        "revisionsJson" to serializedRevs,
+                        "previewThumbBase64" to safeThumb,
+                        "createdAtMillis" to createdMillis,
+                        "updatedAtMillis" to updatedMillis,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(safeId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePoster(posterId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val safeId = sanitizeDocId(posterId, "poster")
+        val docRef = db.collection("users").document(uid).collection("posters").document(safeId)
+        return try {
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    fun observePosterCollections(uid: String): Flow<List<com.example.posters.PosterCollection>> = flow {
+        val path = "users/$uid/poster_collections"
+        emitAll(
+            db.collection("users").document(uid).collection("poster_collections")
+                .orderBy("updatedAtMillis", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(PosterCollectionDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .mapNotNull { it.toPosterCollection() }
+                }
+                .handleFirestoreStreamError(uid, path)
+        )
+    }
+
+    suspend fun savePosterCollection(collection: com.example.posters.PosterCollection): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val safeId = sanitizeDocId(collection.id, "pcol")
+        val docRef = db.collection("users").document(uid).collection("poster_collections").document(safeId)
+        return try {
+            val cleanName = collection.name.take(80).ifBlank { "Colección" }
+            val cleanDesc = collection.description.take(300)
+            val cleanHex = collection.accentHex.take(16).ifBlank { "#0084E8" }
+            val createdMillis = collection.createdAtMillis.coerceAtLeast(0L)
+            val updatedMillis = collection.updatedAtMillis.coerceAtLeast(createdMillis)
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "name" to cleanName,
+                        "description" to cleanDesc,
+                        "accentHex" to cleanHex,
+                        "createdAtMillis" to createdMillis,
+                        "updatedAtMillis" to updatedMillis,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "name" to cleanName,
+                        "description" to cleanDesc,
+                        "accentHex" to cleanHex,
+                        "createdAtMillis" to createdMillis,
+                        "updatedAtMillis" to updatedMillis,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(safeId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePosterCollection(collectionId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val safeId = sanitizeDocId(collectionId, "pcol")
+        val docRef = db.collection("users").document(uid).collection("poster_collections").document(safeId)
+        return try {
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
 }
+
+private fun OrbitCodeAppDoc.toOrbitCodeApp(): com.example.core.local.OrbitCodeApp? {
+    if (id.isBlank() || htmlCode.isBlank()) return null
+    val parsedVersions = runCatching {
+        val arr = org.json.JSONArray(versionsJson)
+        (0 until arr.length()).mapNotNull { idx ->
+            com.example.core.local.OrbitCodeAppVersion.fromJson(arr.optJSONObject(idx))
+        }
+    }.getOrDefault(emptyList())
+    val fallbackCreated = createdAt?.toDate()?.time ?: System.currentTimeMillis()
+    val fallbackUpdated = updatedAt?.toDate()?.time ?: fallbackCreated
+    return com.example.core.local.OrbitCodeApp(
+        id = id,
+        title = title.ifBlank { "App sin título" },
+        description = description,
+        htmlCode = htmlCode,
+        modelId = modelId.ifBlank { "gemini-4-hydrogen" },
+        modelName = modelName.ifBlank { "Gemini 4 Hydrogen" },
+        aestheticName = aestheticName.ifBlank { "ORBIT" },
+        createdAtMillis = if (createdAtMillis > 0L) createdAtMillis else fallbackCreated,
+        updatedAtMillis = if (updatedAtMillis > 0L) updatedAtMillis else fallbackUpdated,
+        versions = parsedVersions
+    )
+}
+
+private fun SmartMemoryDoc.toSmartMemoryEntry(): com.example.core.local.SmartMemoryEntry? {
+    if (id.isBlank() || content.isBlank()) return null
+    val fallbackCreated = createdAt?.toDate()?.time ?: System.currentTimeMillis()
+    val fallbackUpdated = updatedAt?.toDate()?.time ?: fallbackCreated
+    return com.example.core.local.SmartMemoryEntry(
+        id = id,
+        content = content,
+        category = com.example.core.local.MemoryCategory.fromString(category),
+        source = source.ifBlank { "Auto · Chat" },
+        importance = importance.toInt().coerceIn(1, 5),
+        pinned = pinned,
+        createdAtMillis = if (createdAtMillis > 0L) createdAtMillis else fallbackCreated,
+        updatedAtMillis = if (updatedAtMillis > 0L) updatedAtMillis else fallbackUpdated
+    )
+}
+
+private fun SmartMemoryConfigDoc.toSmartMemoryConfig(): com.example.core.local.SmartMemoryConfig =
+    com.example.core.local.SmartMemoryConfig(
+        autoMemoryEnabled = autoMemoryEnabled,
+        useMemoryInConversations = useMemoryInConversations,
+        globalPromptEnabled = globalPromptEnabled,
+        globalPrompt = globalPrompt,
+        applyGlobalPromptToSingulus = applyGlobalPromptToSingulus
+    )
+
+private fun PosterDoc.toPosterProject(): com.example.posters.PosterProject? {
+    if (id.isBlank()) return null
+    val revs = runCatching {
+        val arr = org.json.JSONArray(revisionsJson)
+        (0 until arr.length()).mapNotNull { idx ->
+            com.example.posters.PosterRevision.fromJsonObject(arr.optJSONObject(idx))
+        }
+    }.getOrDefault(emptyList())
+    val fallbackCreated = createdAt?.toDate()?.time ?: System.currentTimeMillis()
+    val fallbackUpdated = updatedAt?.toDate()?.time ?: fallbackCreated
+    return com.example.posters.PosterProject(
+        id = id,
+        title = title.ifBlank { "Nuevo Póster" },
+        collectionId = collectionId,
+        favorite = favorite,
+        activeRevisionId = activeRevisionId.ifBlank { revs.lastOrNull()?.id.orEmpty() },
+        revisions = revs,
+        createdAtMillis = if (createdAtMillis > 0L) createdAtMillis else fallbackCreated,
+        updatedAtMillis = if (updatedAtMillis > 0L) updatedAtMillis else fallbackUpdated
+    )
+}
+
+private fun PosterCollectionDoc.toPosterCollection(): com.example.posters.PosterCollection? {
+    if (id.isBlank() || name.isBlank()) return null
+    val fallbackCreated = createdAt?.toDate()?.time ?: System.currentTimeMillis()
+    val fallbackUpdated = updatedAt?.toDate()?.time ?: fallbackCreated
+    return com.example.posters.PosterCollection(
+        id = id,
+        name = name,
+        description = description,
+        accentHex = accentHex.ifBlank { "#0084E8" },
+        createdAtMillis = if (createdAtMillis > 0L) createdAtMillis else fallbackCreated,
+        updatedAtMillis = if (updatedAtMillis > 0L) updatedAtMillis else fallbackUpdated
+    )
+}
+

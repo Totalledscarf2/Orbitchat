@@ -1,6 +1,7 @@
 package com.example.core.ai
 
 import android.util.Log
+import com.example.core.firebase.OrbitFirestoreRepository
 import com.example.core.local.AutoMemoryAction
 import com.example.core.local.AutoMemoryMutation
 import com.example.core.local.MemoryCategory
@@ -98,7 +99,9 @@ object SmartMemoryEngine {
         memoryStore: SmartMemoryLocalStore,
         userMessage: String,
         assistantReply: String,
-        sourceLabel: String = "Auto · Chat"
+        sourceLabel: String = "Auto · Chat",
+        firestoreRepo: OrbitFirestoreRepository? = null,
+        userId: String? = null
     ): SmartMemoryUpdateEvent? {
         val config = memoryStore.getCurrentConfig()
         if (!config.autoMemoryEnabled || !shouldAnalyzeTurn(userMessage)) return null
@@ -222,7 +225,15 @@ object SmartMemoryEngine {
             }
 
             if (mutations.isEmpty()) return null
-            memoryStore.applyOperations(mutations)
+            val changedEntries = memoryStore.applyOperations(mutations)
+            if (!userId.isNullOrBlank() && firestoreRepo != null) {
+                changedEntries.forEach { entry ->
+                    firestoreRepo.saveSmartMemory(entry)
+                }
+                mutations
+                    .filter { it.action == AutoMemoryAction.DELETE && it.targetId.isNotBlank() }
+                    .forEach { del -> firestoreRepo.deleteSmartMemory(del.targetId) }
+            }
 
             SmartMemoryUpdateEvent(
                 addedContents = addedContents,

@@ -33,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
@@ -59,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,10 +83,12 @@ import com.example.atelier.OrbitFilterChip
 import com.example.atelier.OrbitPanel
 import com.example.atelier.buttonShape
 import com.example.atelier.chipShape
+import com.example.core.ai.DocumentAttachmentHelper
 import com.example.core.firebase.SearchTokenLog
 import com.example.core.network.SecretsConfig
 import com.example.core.network.TavilySearchMode
 import com.example.customization.IntelligencePillarSettings
+import kotlinx.coroutines.launch
 
 private enum class IntelligenceMode {
     FOCUSED_CHAT,
@@ -131,6 +135,18 @@ fun IntelligenceScreen(
     }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val supportedDocMimeTypes = remember {
+        arrayOf(
+            "application/pdf",
+            "text/*",
+            "application/json",
+            "application/xml",
+            "application/javascript",
+            "application/xhtml+xml"
+        )
+    }
+
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             runCatching {
@@ -141,6 +157,20 @@ fun IntelligenceScreen(
                     MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
                 }
                 viewModel.addImageAttachment(bmp)
+            }
+        }
+    }
+
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                DocumentAttachmentHelper.readDocumentAttachment(context, uri)
+                    .onSuccess { doc -> viewModel.addDocumentAttachment(doc) }
+                    .onFailure { err ->
+                        viewModel.showAttachmentError(
+                            err.localizedMessage ?: "No se pudo adjuntar el documento."
+                        )
+                    }
             }
         }
     }
@@ -159,6 +189,10 @@ fun IntelligenceScreen(
                     photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
                 onRemoveImage = { viewModel.removeImageAttachment(it) },
+                onAttachDocument = {
+                    documentPicker.launch(supportedDocMimeTypes)
+                },
+                onRemoveDocument = { viewModel.removeDocumentAttachment(it) },
                 onSend = {
                     val toSend = composerText
                     composerText = ""
@@ -385,6 +419,10 @@ fun IntelligenceScreen(
                         photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
                     onRemoveImage = { viewModel.removeImageAttachment(it) },
+                    onAttachDocument = {
+                        documentPicker.launch(supportedDocMimeTypes)
+                    },
+                    onRemoveDocument = { viewModel.removeDocumentAttachment(it) },
                     onSend = {
                         val toSend = composerText
                         composerText = ""
@@ -511,6 +549,8 @@ private fun ChatWorkspace(
     onComposerChange: (String) -> Unit,
     onAttachImage: () -> Unit,
     onRemoveImage: (Int) -> Unit,
+    onAttachDocument: () -> Unit,
+    onRemoveDocument: (Int) -> Unit,
     onSend: () -> Unit,
     onStopGeneration: () -> Unit,
     onRegenerateLast: () -> Unit,
@@ -753,7 +793,24 @@ private fun ChatWorkspace(
             }
         }
 
-        // Attached images strip
+        // Attached documents & images strips
+        if (uiState.attachedDocuments.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                uiState.attachedDocuments.forEachIndexed { idx, doc ->
+                    AttachedDocumentChip(
+                        doc = doc,
+                        accent = accent,
+                        onRemove = { onRemoveDocument(idx) }
+                    )
+                }
+            }
+        }
         if (uiState.attachedImages.isNotEmpty()) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
@@ -818,20 +875,37 @@ private fun ChatWorkspace(
             }
         }
 
+        val hasAnyAttachment = uiState.attachedImages.isNotEmpty() || uiState.attachedDocuments.isNotEmpty()
+        val canSend = composerText.isNotBlank() || hasAnyAttachment
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             IconButton(
                 onClick = onAttachImage,
                 enabled = uiState.selectedModel.supportsVision,
-                modifier = Modifier.testTag("intelligence_attach_image_button")
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("intelligence_attach_image_button")
             ) {
                 Icon(
                     Icons.Default.Image,
                     contentDescription = "Adjuntar imagen",
                     tint = if (uiState.selectedModel.supportsVision) accent else c.textSecondary.copy(alpha = 0.4f)
+                )
+            }
+            IconButton(
+                onClick = onAttachDocument,
+                enabled = !uiState.isGenerating,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("intelligence_attach_document_button")
+            ) {
+                Icon(
+                    Icons.Default.AttachFile,
+                    contentDescription = "Adjuntar documento",
+                    tint = if (!uiState.isGenerating) accent else c.textSecondary.copy(alpha = 0.4f)
                 )
             }
             OrbitAdaptiveTextField(
@@ -843,8 +917,10 @@ private fun ChatWorkspace(
             )
             IconButton(
                 onClick = if (uiState.isGenerating) onStopGeneration else onSend,
-                enabled = uiState.isGenerating || composerText.isNotBlank(),
-                modifier = Modifier.testTag("intelligence_send_button")
+                enabled = uiState.isGenerating || canSend,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("intelligence_send_button")
             ) {
                 if (uiState.isGenerating) {
                     Icon(
@@ -856,7 +932,7 @@ private fun ChatWorkspace(
                     Icon(
                         Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Enviar mensaje",
-                        tint = if (composerText.isNotBlank()) accent else c.textSecondary
+                        tint = if (canSend) accent else c.textSecondary
                     )
                 }
             }

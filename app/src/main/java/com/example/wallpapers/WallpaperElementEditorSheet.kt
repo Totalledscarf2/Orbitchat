@@ -146,6 +146,24 @@ fun WallpaperElementEditorPanel(
                     viewModel.updateDesign { it.copy(background = it.background.copy(textureIntensity = v)) }
                 }
             }
+
+            Spacer(Modifier.height(4.dp))
+            Text("SHADER ATMOSFÉRICO", style = MaterialTheme.typography.labelSmall, color = accent)
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                WallpaperShaderEffect.entries.forEach { se ->
+                    FilterChip(
+                        selected = design.background.shaderEffect == se,
+                        onClick = { viewModel.updateDesign { it.copy(background = it.background.copy(shaderEffect = se)) } },
+                        label = { Text(se.label, style = MaterialTheme.typography.labelSmall) },
+                        shape = aes.chipShape()
+                    )
+                }
+            }
+            if (design.background.shaderEffect != WallpaperShaderEffect.NONE) {
+                LabeledFloatSlider("Intensidad de shader", design.background.shaderIntensity, 0.08f..1f, "${(design.background.shaderIntensity * 100).roundToInt()}%") { v ->
+                    viewModel.updateDesign { it.copy(background = it.background.copy(shaderIntensity = v)) }
+                }
+            }
         }
 
         // 2. Layers List + Add Shape
@@ -288,7 +306,10 @@ fun WallpaperElementEditorPanel(
                     selectedEl.type == WallpaperElementType.STAR ||
                     selectedEl.type == WallpaperElementType.CONCENTRIC_RINGS ||
                     selectedEl.type == WallpaperElementType.GRID_LINES ||
-                    selectedEl.type == WallpaperElementType.RADIAL_BURST
+                    selectedEl.type == WallpaperElementType.RADIAL_BURST ||
+                    selectedEl.type == WallpaperElementType.ZIGZAG_RIBBON ||
+                    selectedEl.type == WallpaperElementType.CHECKER_CLUSTER ||
+                    selectedEl.type == WallpaperElementType.ARCH_PORTAL
                 ) {
                     LabeledFloatSlider("Lados / puntas / divisiones", selectedEl.pointsCount.toFloat(), 3f..16f, "${selectedEl.pointsCount}") { v ->
                         viewModel.updateElement(selectedEl.id) { it.copy(pointsCount = v.roundToInt()) }

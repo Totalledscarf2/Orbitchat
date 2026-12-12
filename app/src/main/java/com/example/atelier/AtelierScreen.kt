@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -91,6 +92,8 @@ fun AtelierScreen(
     onJumpToHomePreview: () -> Unit,
     onApplyAestheticToSystem: ((AestheticPackage) -> Unit)? = null,
     onGenerateWallpaperForAesthetic: (AestheticPackage) -> Unit = {},
+    onOpenPostersStudio: () -> Unit = {},
+    onCreatePosterForAesthetic: (AestheticPackage) -> Unit = {},
     onOpenCustomization: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -170,6 +173,27 @@ fun AtelierScreen(
             }
         }
 
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OrbitActionButton(
+                text = "Wallpapers Studio",
+                icon = Icons.Default.Wallpaper,
+                onClick = { onGenerateWallpaperForAesthetic(activeAesthetic) },
+                accent = c.secondary,
+                modifier = Modifier.weight(1f).testTag("atelier_open_wallpapers_studio")
+            )
+            OrbitActionButton(
+                text = "Posters Studio",
+                icon = Icons.Default.Brush,
+                onClick = onOpenPostersStudio,
+                accent = accent,
+                modifier = Modifier.weight(1f).testTag("atelier_open_posters_studio")
+            )
+        }
+
         uiState.statusMessage?.let { msg ->
             Spacer(Modifier.height(6.dp))
             OrbitPanel(accentColor = accent, contentPadding = PaddingValues(12.dp)) {
@@ -218,6 +242,7 @@ fun AtelierScreen(
                     activeTab = 2
                 },
                 onGenerateWallpaper = onGenerateWallpaperForAesthetic,
+                onCreatePoster = onCreatePosterForAesthetic,
                 modifier = Modifier.weight(1f)
             )
             1 -> ResearchAestheticsTab(
@@ -264,6 +289,7 @@ fun AtelierScreen(
                     onJumpToHomePreview()
                 },
                 onGenerateWallpaper = onGenerateWallpaperForAesthetic,
+                onCreatePoster = onCreatePosterForAesthetic,
                 onSaveDraft = { viewModel.saveCustomAesthetic(it, installImmediately = false) },
                 onSaveAndInstall = { pkg ->
                     viewModel.saveCustomAesthetic(pkg, installImmediately = true) { finalized ->
@@ -291,6 +317,7 @@ fun AtelierScreen(
                     activeTab = 2
                 },
                 onGenerateWallpaper = onGenerateWallpaperForAesthetic,
+                onCreatePoster = onCreatePosterForAesthetic,
                 onDelete = viewModel::deleteSavedAesthetic,
                 accent = accent,
                 modifier = Modifier.weight(1f)
@@ -323,6 +350,10 @@ fun AtelierScreen(
                 viewModel.closeDetail()
                 onGenerateWallpaperForAesthetic(detail)
             },
+            onCreatePoster = {
+                viewModel.closeDetail()
+                onCreatePosterForAesthetic(detail)
+            },
             onDismiss = viewModel::closeDetail
         )
     }
@@ -337,6 +368,7 @@ private fun ExploreAestheticsTab(
     onInstall: (AestheticPackage) -> Unit,
     onCustomize: (AestheticPackage) -> Unit,
     onGenerateWallpaper: (AestheticPackage) -> Unit,
+    onCreatePoster: (AestheticPackage) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val c = LocalOrbitAesthetic.current.colors
@@ -589,7 +621,7 @@ private fun ExploreAestheticsTab(
                                 Spacer(Modifier.height(6.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OrbitActionButton(
-                                        text = "Personalizar",
+                                        text = "Editar",
                                         icon = Icons.Default.Tune,
                                         onClick = { onCustomize(pkg) },
                                         accent = pkg.colors.secondary,
@@ -601,6 +633,13 @@ private fun ExploreAestheticsTab(
                                         onClick = { onGenerateWallpaper(pkg) },
                                         accent = pkg.colors.tertiary,
                                         modifier = Modifier.weight(1f).testTag("atelier_wallpaper_${pkg.id}")
+                                    )
+                                    OrbitActionButton(
+                                        text = "Póster",
+                                        icon = Icons.Default.Brush,
+                                        onClick = { onCreatePoster(pkg) },
+                                        accent = pkg.colors.primary,
+                                        modifier = Modifier.weight(1f).testTag("atelier_poster_${pkg.id}")
                                     )
                                 }
                             }
@@ -744,6 +783,7 @@ private fun MyAtelierTab(
     onInstall: (AestheticPackage) -> Unit,
     onCustomize: (AestheticPackage) -> Unit,
     onGenerateWallpaper: (AestheticPackage) -> Unit,
+    onCreatePoster: (AestheticPackage) -> Unit,
     onDelete: (String) -> Unit,
     accent: Color,
     modifier: Modifier = Modifier
@@ -951,6 +991,7 @@ private fun MyAtelierTab(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OrbitActionButton(text = "Editar", icon = Icons.Default.Tune, onClick = { onCustomize(pkg) }, accent = c.secondary, modifier = Modifier.weight(1f))
                     OrbitActionButton(text = "Fondo", icon = Icons.Default.Wallpaper, onClick = { onGenerateWallpaper(pkg) }, accent = pkg.colors.tertiary, modifier = Modifier.weight(1f))
+                    OrbitActionButton(text = "Póster", icon = Icons.Default.Brush, onClick = { onCreatePoster(pkg) }, accent = pkg.colors.primary, modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -965,6 +1006,7 @@ private fun AestheticDossierDialog(
     onInstall: () -> Unit,
     onCustomize: () -> Unit,
     onGenerateWallpaper: () -> Unit,
+    onCreatePoster: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val c = LocalOrbitAesthetic.current.colors
@@ -1005,7 +1047,8 @@ private fun AestheticDossierDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onGenerateWallpaper) { Text("Fondo IA", color = pkg.colors.tertiary) }
+                TextButton(onClick = onCreatePoster) { Text("Póster", color = pkg.colors.secondary) }
+                TextButton(onClick = onGenerateWallpaper) { Text("Fondo", color = pkg.colors.tertiary) }
                 TextButton(onClick = onCustomize) { Text("Editar", color = c.secondary) }
                 TextButton(onClick = onPreview) { Text("Preview", color = c.primary) }
                 if (!isActive) TextButton(onClick = onInstall) { Text("Instalar", color = pkg.colors.primary) }

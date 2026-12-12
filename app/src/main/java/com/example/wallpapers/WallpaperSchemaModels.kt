@@ -45,7 +45,12 @@ enum class WallpaperElementType(val label: String) {
     GRID_LINES("Cuadrícula / Perspectiva"),
     RADIAL_BURST("Rayos radiales"),
     ORGANIC_BLOB("Forma orgánica"),
-    TEXT_LABEL("Tipografía / Sello");
+    TEXT_LABEL("Tipografía / Sello"),
+    GLASS_ORB_SPECULAR("Orbe cristal / cromo"),
+    ZIGZAG_RIBBON("Cinta zigzag"),
+    ARCH_PORTAL("Arco / vitral"),
+    BOTANICAL_LEAF("Hoja botánica"),
+    CHECKER_CLUSTER("Damero / terrazzo");
 
     companion object {
         fun fromString(raw: String?): WallpaperElementType =
@@ -76,6 +81,20 @@ enum class WallpaperTextureType(val label: String) {
 
     companion object {
         fun fromString(raw: String?): WallpaperTextureType =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NONE
+    }
+}
+
+enum class WallpaperShaderEffect(val label: String) {
+    NONE("Sin shader"),
+    CAUSTICS_WATER("Cáusticas de agua"),
+    LIQUID_CHROME("Cromo líquido"),
+    HOLO_IRIDESCENT("Foil iridiscente"),
+    SUNBEAM_RAYS("Haces de sol"),
+    CRT_CHROMATIC("Fósforo CRT");
+
+    companion object {
+        fun fromString(raw: String?): WallpaperShaderEffect =
             entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NONE
     }
 }
@@ -180,7 +199,9 @@ data class WallpaperBackgroundSpec(
     val lightingY: Float = 0.24f,
     val lightingIntensity: Float = 0.48f,
     val texture: WallpaperTextureType = WallpaperTextureType.NONE,
-    val textureIntensity: Float = 0.35f
+    val textureIntensity: Float = 0.35f,
+    val shaderEffect: WallpaperShaderEffect = WallpaperShaderEffect.NONE,
+    val shaderIntensity: Float = 0.45f
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("gradientType", gradientType.name)
@@ -193,6 +214,8 @@ data class WallpaperBackgroundSpec(
         put("lightingIntensity", lightingIntensity.toDouble())
         put("texture", texture.name)
         put("textureIntensity", textureIntensity.toDouble())
+        put("shaderEffect", shaderEffect.name)
+        put("shaderIntensity", shaderIntensity.toDouble())
     }
 
     companion object {
@@ -215,7 +238,9 @@ data class WallpaperBackgroundSpec(
                 lightingY = o.optDouble("lightingY", 0.25).toFloat().coerceIn(0f, 1f),
                 lightingIntensity = o.optDouble("lightingIntensity", 0.45).toFloat().coerceIn(0f, 1f),
                 texture = WallpaperTextureType.fromString(o.optString("texture")),
-                textureIntensity = o.optDouble("textureIntensity", 0.35).toFloat().coerceIn(0f, 1f)
+                textureIntensity = o.optDouble("textureIntensity", 0.35).toFloat().coerceIn(0f, 1f),
+                shaderEffect = WallpaperShaderEffect.fromString(o.optString("shaderEffect")),
+                shaderIntensity = o.optDouble("shaderIntensity", 0.45).toFloat().coerceIn(0f, 1f)
             )
         }
     }

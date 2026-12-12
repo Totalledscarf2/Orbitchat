@@ -92,7 +92,7 @@ fun OrbitAccountScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Inicia sesión con tu ORBIT ID", style = MaterialTheme.typography.titleLarge, color = c.textPrimary)
                             Text(
-                                "Por defecto exploras ORBIT sin cuenta. Inicia sesión con Google para guardar conversaciones en Intelligence, saldo de tokens Tavily, estéticas en Atelier, identidades Singulus con memoria aislada y Colecciones.",
+                                "Por defecto exploras ORBIT sin cuenta. Inicia sesión con Google para sincronizar conversaciones, Memoria Inteligente y apps de Code Studio, saldo de tokens Tavily, estéticas en Atelier, tu Estilo personalizado, identidades Singulus y Colecciones.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = c.textSecondary
                             )
@@ -185,9 +185,9 @@ fun OrbitAccountScreen(
                 title = "ORBIT ID & Cloud Firestore",
                 ready = isSignedIn,
                 detail = if (isSignedIn) {
-                    "Completamente implementada · Sincronización activa bajo tu UID."
+                    "Sincronización activa bajo tu UID (Chats, Memoria Inteligente, Code Studio, Atelier, Estilo y Singulus)."
                 } else {
-                    "Implementada · Inicia sesión arriba para activar la sincronización en la nube."
+                    "Implementada · Inicia sesión arriba para sincronizar tus datos y estilos en la nube."
                 }
             )
         }

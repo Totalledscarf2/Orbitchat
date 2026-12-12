@@ -2,6 +2,8 @@ package com.example.core.network
 
 import android.graphics.Bitmap
 import android.util.Base64
+import com.example.core.ai.DocumentAttachmentHelper
+import com.example.core.ai.OrbitDocumentAttachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -139,6 +141,7 @@ class OpenRouterClient(
         history: List<Pair<String, String>>,
         userPrompt: String,
         attachedBitmaps: List<Bitmap>,
+        attachedDocuments: List<OrbitDocumentAttachment> = emptyList(),
         temperature: Double,
         maxTokens: Int,
         allowAutonomousTavilyTool: Boolean,
@@ -155,6 +158,14 @@ class OpenRouterClient(
             ?: ("Eres ORBIT Intelligence. Responde con precisión técnica y claridad. " +
                 "Nunca inventes fuentes web; solo cita fuentes que hayas recibido en resultados de búsqueda reales.")
 
+        val textDocsBlock = DocumentAttachmentHelper.buildTextDocumentsPromptBlock(attachedDocuments)
+        val effectiveUserPrompt = if (textDocsBlock.isNotBlank()) {
+            "$textDocsBlock\n\n$userPrompt"
+        } else {
+            userPrompt
+        }
+        val pdfDocs = attachedDocuments.filter { it.isPdf && it.pdfBytes != null }.take(2)
+
         val messages = JSONArray()
         messages.put(
             JSONObject().apply {
@@ -169,18 +180,38 @@ class OpenRouterClient(
             })
         }
 
-        if (attachedBitmaps.isNotEmpty() && model.supportsVision) {
+        val includeImages = attachedBitmaps.isNotEmpty() && model.supportsVision
+        val includePdfs = pdfDocs.isNotEmpty() && model.supportsFiles
+        if (includeImages || includePdfs) {
             val contentParts = JSONArray()
             contentParts.put(JSONObject().apply {
                 put("type", "text")
-                put("text", userPrompt)
+                put("text", effectiveUserPrompt)
             })
-            attachedBitmaps.take(3).forEach { bmp ->
-                val b64 = bitmapToBase64Jpeg(bmp)
-                contentParts.put(JSONObject().apply {
-                    put("type", "image_url")
-                    put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$b64"))
-                })
+            if (includeImages) {
+                attachedBitmaps.take(3).forEach { bmp ->
+                    val b64 = bitmapToBase64Jpeg(bmp)
+                    contentParts.put(JSONObject().apply {
+                        put("type", "image_url")
+                        put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$b64"))
+                    })
+                }
+            }
+            if (includePdfs) {
+                pdfDocs.forEach { doc ->
+                    val pdfBytes = doc.pdfBytes ?: return@forEach
+                    val b64 = Base64.encodeToString(pdfBytes, Base64.NO_WRAP)
+                    contentParts.put(JSONObject().apply {
+                        put("type", "file")
+                        put(
+                            "file",
+                            JSONObject().apply {
+                                put("filename", doc.fileName)
+                                put("file_data", "data:application/pdf;base64,$b64")
+                            }
+                        )
+                    })
+                }
             }
             messages.put(JSONObject().apply {
                 put("role", "user")
@@ -189,7 +220,7 @@ class OpenRouterClient(
         } else {
             messages.put(JSONObject().apply {
                 put("role", "user")
-                put("content", userPrompt)
+                put("content", effectiveUserPrompt)
             })
         }
 

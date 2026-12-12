@@ -9,6 +9,7 @@ import com.example.core.local.CustomizationStore
 import com.example.core.local.IntelligenceLocalStore
 import com.example.core.local.OrbitLocalDatabase
 import com.example.core.local.OrbitKeyVault
+import com.example.core.local.PosterLocalStore
 import com.example.core.local.SingulusLocalStore
 import com.example.core.local.SmartMemoryLocalStore
 import com.example.core.local.WallpaperLibraryStore
@@ -18,13 +19,14 @@ import com.example.core.network.SpotifyRepository
 import com.example.core.network.TavilyClient
 
 class OrbitContainer(context: Context) {
-    private val appContext = context.applicationContext
+    val appContext: Context = context.applicationContext
 
     val keyVault: OrbitKeyVault = SecretsConfig.init(appContext)
     val firestoreRepo: OrbitFirestoreRepository by lazy { OrbitFirestoreRepository(appContext) }
     val localDb: OrbitLocalDatabase by lazy { OrbitLocalDatabase.getInstance(appContext) }
     val customizationStore: CustomizationStore by lazy { CustomizationStore(appContext) }
     val wallpaperStore: WallpaperLibraryStore by lazy { WallpaperLibraryStore(appContext) }
+    val posterStore: PosterLocalStore by lazy { PosterLocalStore(appContext) }
     val atelierStore: AtelierLocalStore by lazy { AtelierLocalStore(appContext) }
     val singulusStore: SingulusLocalStore by lazy { SingulusLocalStore(appContext) }
     val intelligenceStore: IntelligenceLocalStore by lazy { IntelligenceLocalStore(appContext) }

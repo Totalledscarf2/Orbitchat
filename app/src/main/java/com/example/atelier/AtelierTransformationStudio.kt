@@ -90,6 +90,7 @@ fun AtelierTransformationStudio(
     onToggleGlobalPreview: () -> Unit,
     onJumpToHomePreview: () -> Unit,
     onGenerateWallpaper: (AestheticPackage) -> Unit,
+    onCreatePoster: (AestheticPackage) -> Unit = {},
     onSaveDraft: (AestheticPackage) -> Unit,
     onSaveAndInstall: (AestheticPackage) -> Unit,
     accent: Color,
@@ -401,13 +402,22 @@ fun AtelierTransformationStudio(
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                OrbitActionButton(
-                    text = "Crear Fondo Generativo (${editing.name})",
-                    icon = Icons.Default.Wallpaper,
-                    onClick = { onGenerateWallpaper(editing) },
-                    accent = editing.colors.tertiary,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OrbitActionButton(
+                        text = "Fondo Generativo",
+                        icon = Icons.Default.Wallpaper,
+                        onClick = { onGenerateWallpaper(editing) },
+                        accent = editing.colors.tertiary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OrbitActionButton(
+                        text = "Crear Póster",
+                        icon = Icons.Default.AutoAwesome,
+                        onClick = { onCreatePoster(editing) },
+                        accent = editing.colors.secondary,
+                        modifier = Modifier.weight(1f).testTag("atelier_studio_create_poster")
+                    )
+                }
             }
         }
     }

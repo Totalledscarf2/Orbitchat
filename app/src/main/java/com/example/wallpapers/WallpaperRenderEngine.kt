@@ -95,8 +95,9 @@ fun WallpaperLiveCanvas(
             }
         }
 
-        // 4. Procedural Texture Overlay
+        // 4. Procedural Texture Overlay & Atmospheric Shader
         drawTextureCompose(bg.texture, bg.textureIntensity, w, h)
+        drawShaderEffectCompose(bg.shaderEffect, bg.shaderIntensity, bg.lightingHex, w, h)
 
         // 5. Optional Interactive Selection Box
         if (selectedElementId != null) {
@@ -354,6 +355,13 @@ private fun DrawScope.drawElementCompose(
                     canvas.nativeCanvas.drawText(txt, cx, cy + paint.textSize * 0.35f, paint)
                 }
             }
+            WallpaperElementType.GLASS_ORB_SPECULAR,
+            WallpaperElementType.ZIGZAG_RIBBON,
+            WallpaperElementType.ARCH_PORTAL,
+            WallpaperElementType.BOTANICAL_LEAF,
+            WallpaperElementType.CHECKER_CLUSTER -> {
+                drawExtendedPrimitiveCompose(el, cx, cy, ew, eh, minDim, fillA, fillB, fillBrush, strokeCol, strokePx)
+            }
         }
     }
 }
@@ -536,8 +544,9 @@ fun renderWallpaperToBitmap(
         }
     }
 
-    // 4. Texture
+    // 4. Texture & Shader
     drawTextureNative(canvas, bg.texture, bg.textureIntensity, w, h)
+    drawShaderEffectNative(canvas, bg.shaderEffect, bg.shaderIntensity, bg.lightingHex, w, h)
 
     return bitmap
 }
@@ -751,6 +760,13 @@ private fun drawElementNative(
             }
             canvas.drawText(txt, cx, cy + tp.textSize * 0.35f, tp)
         }
+        WallpaperElementType.GLASS_ORB_SPECULAR,
+        WallpaperElementType.ZIGZAG_RIBBON,
+        WallpaperElementType.ARCH_PORTAL,
+        WallpaperElementType.BOTANICAL_LEAF,
+        WallpaperElementType.CHECKER_CLUSTER -> {
+            drawExtendedPrimitiveNative(canvas, el, cx, cy, ew, eh, minDim, fillColA, fillColB, strokeCol, strokePx, fillPaint, strokePaint)
+        }
     }
     canvas.restore()
 }
@@ -924,6 +940,13 @@ fun toSvgString(design: WallpaperDesignSchema): String {
                     val escaped = TextUtils.htmlEncode(el.labelText.ifBlank { el.name })
                     val fontSize = (eh * 0.65f).coerceIn(18f, minDim * 0.16f)
                     sb.appendLine("""  <text x="${f(cx)}" y="${f(cy + fontSize * 0.35f)}" text-anchor="middle" font-family="monospace" font-weight="bold" font-size="${f(fontSize)}" fill="${el.fillHex}" $tx>$escaped</text>""")
+                }
+                WallpaperElementType.GLASS_ORB_SPECULAR,
+                WallpaperElementType.ZIGZAG_RIBBON,
+                WallpaperElementType.ARCH_PORTAL,
+                WallpaperElementType.BOTANICAL_LEAF,
+                WallpaperElementType.CHECKER_CLUSTER -> {
+                    appendExtendedPrimitiveSvg(sb, el, cx, cy, ew, eh, minDim, fillAttr, strokeAttr, tx)
                 }
                 else -> {
                     // Geometric path export for swooshes, waves, blobs, grids, bursts

@@ -134,6 +134,75 @@ service cloud.firestore {
              data.subtitle is string && data.subtitle.size() <= 300;
     }
 
+    function isValidCodeApp(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.description is string && data.description.size() <= 500 &&
+             data.htmlCode is string && data.htmlCode.size() >= 1 && data.htmlCode.size() <= 350000 &&
+             data.modelId is string && data.modelId.size() >= 1 && data.modelId.size() <= 120 &&
+             data.modelName is string && data.modelName.size() >= 1 && data.modelName.size() <= 120 &&
+             data.aestheticName is string && data.aestheticName.size() <= 100 &&
+             data.versionsJson is string && data.versionsJson.size() >= 2 && data.versionsJson.size() <= 450000 &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+             data.updatedAtMillis is int && data.updatedAtMillis >= 0;
+    }
+
+    function isValidSmartMemoryEntry(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 400 &&
+             data.category in ['PROFILE', 'PREFERENCE', 'PROJECT', 'STYLE', 'GOAL', 'FACT'] &&
+             data.source is string && data.source.size() <= 80 &&
+             data.importance is int && data.importance >= 1 && data.importance <= 5 &&
+             data.pinned is bool &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+             data.updatedAtMillis is int && data.updatedAtMillis >= 0;
+    }
+
+    function isValidSmartMemoryConfig(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.autoMemoryEnabled is bool &&
+             data.useMemoryInConversations is bool &&
+             data.globalPromptEnabled is bool &&
+             data.globalPrompt is string && data.globalPrompt.size() <= 4000 &&
+             data.applyGlobalPromptToSingulus is bool;
+    }
+
+    function isValidCustomizationState(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.activeProfileId is string && data.activeProfileId.size() >= 1 && data.activeProfileId.size() <= 100 &&
+             data.activeProfileJson is string && data.activeProfileJson.size() >= 2 && data.activeProfileJson.size() <= 200000;
+    }
+
+    function isValidStyleProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.description is string && data.description.size() <= 300 &&
+             data.profilePayloadJson is string && data.profilePayloadJson.size() >= 2 && data.profilePayloadJson.size() <= 200000;
+    }
+
+    function isValidPosterDoc(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+             data.collectionId is string && data.collectionId.size() <= 128 &&
+             data.favorite is bool &&
+             data.activeRevisionId is string && data.activeRevisionId.size() >= 1 && data.activeRevisionId.size() <= 128 &&
+             data.creativeMode in ['ARTISTIC', 'EDITORIAL', 'COMMERCIAL', 'CULTURAL', 'EXPERIMENTAL', 'MINIMAL'] &&
+             data.aestheticSummary is string && data.aestheticSummary.size() <= 200 &&
+             data.revisionsJson is string && data.revisionsJson.size() >= 2 && data.revisionsJson.size() <= 450000 &&
+             data.previewThumbBase64 is string && data.previewThumbBase64.size() <= 250000 &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+             data.updatedAtMillis is int && data.updatedAtMillis >= 0;
+    }
+
+    function isValidPosterCollectionDoc(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.description is string && data.description.size() <= 300 &&
+             data.accentHex is string && data.accentHex.size() >= 4 && data.accentHex.size() <= 16 &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+             data.updatedAtMillis is int && data.updatedAtMillis >= 0;
+    }
+
     // --- USER PROFILE & SEARCH TOKEN WALLET ---
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -330,6 +399,173 @@ service cloud.firestore {
 
         allow update: if false;
         allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+
+      // --- CODE STUDIO APPS ---
+      match /code_apps/{appId} {
+        allow get: if isOwner(userId) && isValidId(appId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(appId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'title', 'description', 'htmlCode', 'modelId', 'modelName', 'aestheticName', 'versionsJson', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'description', 'htmlCode', 'modelId', 'modelName', 'aestheticName', 'versionsJson', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidCodeApp(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidCodeApp(incoming()) &&
+                         isOwner(userId) &&
+                         isValidId(appId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'htmlCode', 'modelId', 'modelName', 'aestheticName', 'versionsJson', 'createdAtMillis', 'updatedAtMillis', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(appId);
+      }
+
+      // --- SMART MEMORIES ---
+      match /smart_memories/{memoryId} {
+        allow get: if isOwner(userId) && isValidId(memoryId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(memoryId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'content', 'category', 'source', 'importance', 'pinned', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'content', 'category', 'source', 'importance', 'pinned', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidSmartMemoryEntry(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidSmartMemoryEntry(incoming()) &&
+                         isOwner(userId) &&
+                         isValidId(memoryId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['content', 'category', 'source', 'importance', 'pinned', 'updatedAtMillis', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(memoryId);
+      }
+
+      // --- USER PREFERENCES (SMART MEMORY CONFIG & ACTIVE STYLE) ---
+      match /preferences/{prefId} {
+        allow get: if isOwner(userId) && prefId in ['smart_memory_config', 'customization_state'];
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         incoming().userId == request.auth.uid &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         (
+                           (prefId == 'smart_memory_config' &&
+                            incoming().keys().hasAll(['userId', 'autoMemoryEnabled', 'useMemoryInConversations', 'globalPromptEnabled', 'globalPrompt', 'applyGlobalPromptToSingulus', 'createdAt', 'updatedAt']) &&
+                            incoming().keys().hasOnly(['userId', 'autoMemoryEnabled', 'useMemoryInConversations', 'globalPromptEnabled', 'globalPrompt', 'applyGlobalPromptToSingulus', 'createdAt', 'updatedAt']) &&
+                            isValidSmartMemoryConfig(incoming())) ||
+                           (prefId == 'customization_state' &&
+                            incoming().keys().hasAll(['userId', 'activeProfileId', 'activeProfileJson', 'createdAt', 'updatedAt']) &&
+                            incoming().keys().hasOnly(['userId', 'activeProfileId', 'activeProfileJson', 'createdAt', 'updatedAt']) &&
+                            isValidCustomizationState(incoming()))
+                         );
+
+        allow update: if isSignedIn() &&
+                         isOwner(userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         (
+                           (prefId == 'smart_memory_config' &&
+                            isValidSmartMemoryConfig(incoming()) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['autoMemoryEnabled', 'useMemoryInConversations', 'globalPromptEnabled', 'globalPrompt', 'applyGlobalPromptToSingulus', 'updatedAt'])) ||
+                           (prefId == 'customization_state' &&
+                            isValidCustomizationState(incoming()) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['activeProfileId', 'activeProfileJson', 'updatedAt']))
+                         );
+
+        allow delete: if isOwner(userId) && prefId in ['smart_memory_config', 'customization_state'];
+      }
+
+      // --- CUSTOM STYLE PROFILES ---
+      match /style_profiles/{profileId} {
+        allow get: if isOwner(userId) && isValidId(profileId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'name', 'description', 'profilePayloadJson', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'description', 'profilePayloadJson', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidStyleProfile(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidStyleProfile(incoming()) &&
+                         isOwner(userId) &&
+                         isValidId(profileId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'profilePayloadJson', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(profileId);
+      }
+
+      // --- ATELIER POSTERS STUDIO PROJECTS ---
+      match /posters/{posterId} {
+        allow get: if isOwner(userId) && isValidId(posterId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(posterId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'title', 'collectionId', 'favorite', 'activeRevisionId', 'creativeMode', 'aestheticSummary', 'revisionsJson', 'previewThumbBase64', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'collectionId', 'favorite', 'activeRevisionId', 'creativeMode', 'aestheticSummary', 'revisionsJson', 'previewThumbBase64', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidPosterDoc(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidPosterDoc(incoming()) &&
+                         isOwner(userId) &&
+                         isValidId(posterId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'collectionId', 'favorite', 'activeRevisionId', 'creativeMode', 'aestheticSummary', 'revisionsJson', 'previewThumbBase64', 'createdAtMillis', 'updatedAtMillis', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(posterId);
+      }
+
+      // --- ATELIER POSTERS COLLECTIONS ---
+      match /poster_collections/{collectionId} {
+        allow get: if isOwner(userId) && isValidId(collectionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(collectionId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'name', 'description', 'accentHex', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'description', 'accentHex', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidPosterCollectionDoc(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidPosterCollectionDoc(incoming()) &&
+                         isOwner(userId) &&
+                         isValidId(collectionId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'accentHex', 'createdAtMillis', 'updatedAtMillis', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(collectionId);
       }
     }
   }

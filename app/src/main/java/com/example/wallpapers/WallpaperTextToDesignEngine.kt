@@ -52,6 +52,8 @@ class WallpaperTextToDesignEngine(
             "lightingIntensity" to Schema.double(),
             "texture" to Schema.enumeration(WallpaperTextureType.entries.map { it.name }),
             "textureIntensity" to Schema.double(),
+            "shaderEffect" to Schema.enumeration(WallpaperShaderEffect.entries.map { it.name }),
+            "shaderIntensity" to Schema.double(),
             "elements" to Schema.array(elementSchema)
         )
     )
@@ -217,7 +219,9 @@ class WallpaperTextToDesignEngine(
                 lightingY = o.optDouble("lightingY", 0.3).toFloat().coerceIn(0f, 1f),
                 lightingIntensity = o.optDouble("lightingIntensity", 0.45).toFloat().coerceIn(0f, 1f),
                 texture = WallpaperTextureType.fromString(o.optString("texture")),
-                textureIntensity = o.optDouble("textureIntensity", 0.3).toFloat().coerceIn(0f, 1f)
+                textureIntensity = o.optDouble("textureIntensity", 0.3).toFloat().coerceIn(0f, 1f),
+                shaderEffect = WallpaperShaderEffect.fromString(o.optString("shaderEffect")),
+                shaderIntensity = o.optDouble("shaderIntensity", 0.42).toFloat().coerceIn(0f, 1f)
             ),
             elements = elements
         )

@@ -159,14 +159,24 @@ class OrbitWallpapersViewModel(
             type = type,
             x = 0.5f,
             y = 0.5f,
-            width = if (type == WallpaperElementType.ARC_SWOOSH || type == WallpaperElementType.WAVE_BAND) 0.9f else 0.30f,
-            height = if (type == WallpaperElementType.TEXT_LABEL) 0.08f else 0.30f,
+            width = when (type) {
+                WallpaperElementType.ARC_SWOOSH, WallpaperElementType.WAVE_BAND -> 0.9f
+                WallpaperElementType.ZIGZAG_RIBBON -> 0.72f
+                WallpaperElementType.BOTANICAL_LEAF -> 0.24f
+                else -> 0.34f
+            },
+            height = when (type) {
+                WallpaperElementType.TEXT_LABEL -> 0.08f
+                WallpaperElementType.ZIGZAG_RIBBON -> 0.16f
+                WallpaperElementType.ARCH_PORTAL, WallpaperElementType.BOTANICAL_LEAF -> 0.46f
+                else -> 0.34f
+            },
             fillHex = palette.getOrElse(2) { "#5CC8FF" },
             fillEndHex = palette.getOrElse(3) { "#A78BFA" },
             useGradientFill = type != WallpaperElementType.TEXT_LABEL && type != WallpaperElementType.CONCENTRIC_RINGS,
             strokeHex = palette.lastOrNull() ?: "#FFFFFF",
-            strokeWidthFraction = if (type == WallpaperElementType.CONCENTRIC_RINGS || type == WallpaperElementType.GRID_LINES) 0.004f else 0f,
-            alpha = 0.84f,
+            strokeWidthFraction = if (type == WallpaperElementType.CONCENTRIC_RINGS || type == WallpaperElementType.GRID_LINES) 0.004f else 0.002f,
+            alpha = 0.88f,
             labelText = if (type == WallpaperElementType.TEXT_LABEL) "ORBIT" else ""
         )
         commitDesign(
