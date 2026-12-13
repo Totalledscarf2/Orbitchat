@@ -72,6 +72,7 @@ const val ROUTE_ATELIER = "atelier"
 const val ROUTE_WALLPAPERS = "wallpapers"
 const val ROUTE_POSTERS = "posters"
 const val ROUTE_MUSIC = "music"
+const val ROUTE_RADIO = "radio"
 const val ROUTE_SINGULUS = "singulus"
 const val ROUTE_KEYS = "llaves"
 const val ROUTE_CUSTOMIZATION = "customization"
@@ -125,6 +126,7 @@ fun OrbitHomeScreen(
                         lower.contains("poster") || lower.contains("póster") || lower.contains("cartel") || lower.contains("afiche") -> onNavigate(ROUTE_POSTERS)
                         lower.contains("wallpaper") || lower.contains("fondo") -> onNavigate(ROUTE_WALLPAPERS)
                         lower.contains("atelier") || lower.contains("estética") || lower.contains("frutiger") -> onNavigate(ROUTE_ATELIER)
+                        lower.contains("radio") || lower.contains("emisora") -> onNavigate(ROUTE_RADIO)
                         lower.contains("music") || lower.contains("spotify") || lower.contains("música") -> onNavigate(ROUTE_MUSIC)
                         lower.contains("singulus") || lower.contains("identidad") -> onNavigate(ROUTE_SINGULUS)
                         lower.contains("llave") || lower.contains("api key") || lower.contains("clave") || lower.contains("secreto") -> onNavigate(ROUTE_KEYS)
@@ -363,6 +365,7 @@ fun OrbitHomeScreen(
                     "intelligence" -> onNavigate(ROUTE_INTELLIGENCE)
                     "atelier" -> onNavigate(ROUTE_ATELIER)
                     "music" -> onNavigate(ROUTE_MUSIC)
+                    "radio" -> onNavigate(ROUTE_RADIO)
                     "singulus" -> onNavigate(ROUTE_SINGULUS)
                 }
             },

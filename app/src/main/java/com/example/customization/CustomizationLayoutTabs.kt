@@ -160,6 +160,7 @@ fun DesktopAndNavTab(
                         "atelier" -> "palette"
                         "wallpapers" -> "wallpaper"
                         "music" -> "library_music"
+                        "radio" -> "radio"
                         "singulus" -> "face"
                         "customization" -> "tune"
                         else -> "person"

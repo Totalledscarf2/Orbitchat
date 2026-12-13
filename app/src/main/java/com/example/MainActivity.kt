@@ -70,6 +70,7 @@ import com.example.home.ROUTE_HOME
 import com.example.home.ROUTE_INTELLIGENCE
 import com.example.home.ROUTE_KEYS
 import com.example.home.ROUTE_MUSIC
+import com.example.home.ROUTE_RADIO
 import com.example.home.ROUTE_POSTERS
 import com.example.home.ROUTE_SINGULUS
 import com.example.home.ROUTE_WALLPAPERS
@@ -81,6 +82,8 @@ import com.example.music.MusicViewModel
 import com.example.music.OrbitMiniPlayerBar
 import com.example.posters.PostersStudioScreen
 import com.example.posters.PostersViewModel
+import com.example.radio.RadioScreen
+import com.example.radio.RadioViewModel
 import com.example.singulus.SingulusScreen
 import com.example.singulus.SingulusViewModel
 import com.example.wallpapers.OrbitWallpapersViewModel
@@ -190,6 +193,7 @@ private fun OrbitEcosystemApp(
         key = "keys_global",
         factory = KeysViewModel.provideFactory(container)
     )
+    val radioViewModel: RadioViewModel = viewModel(key = "radio_$scopeKey")
 
     val activeProfile by customizationViewModel.activeProfile.collectAsStateWithLifecycle()
     val atelierState by atelierViewModel.uiState.collectAsStateWithLifecycle()
@@ -255,6 +259,7 @@ private fun OrbitEcosystemApp(
                 OrbitConfigurableNavEntry(ROUTE_WALLPAPERS, "Wallpapers", "wallpaper"),
                 OrbitConfigurableNavEntry(ROUTE_POSTERS, "Posters", "posters"),
                 OrbitConfigurableNavEntry(ROUTE_MUSIC, "Music", "library_music"),
+                OrbitConfigurableNavEntry(ROUTE_RADIO, "Radio", "radio"),
                 OrbitConfigurableNavEntry(ROUTE_SINGULUS, "Singulus", "face"),
                 OrbitConfigurableNavEntry(ROUTE_KEYS, "Llaves", "vpn_key"),
                 OrbitConfigurableNavEntry(ROUTE_CUSTOMIZATION, "Estilo", "tune"),
@@ -429,6 +434,11 @@ private fun OrbitEcosystemApp(
                                         onOpenKeys = { navigateToRoute(ROUTE_KEYS) },
                                         onOpenCustomization = { navigateToRoute(ROUTE_CUSTOMIZATION) }
                                     )
+                                }
+                            }
+                            composable(ROUTE_RADIO) {
+                                OrbitPillarScope(override = effectiveProfile.music.override) {
+                                    RadioScreen(viewModel = radioViewModel)
                                 }
                             }
                             composable(ROUTE_SINGULUS) {

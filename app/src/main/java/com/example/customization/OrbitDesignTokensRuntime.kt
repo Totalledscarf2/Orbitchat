@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Settings
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Settings
@@ -75,6 +77,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Settings
@@ -92,6 +95,7 @@ import androidx.compose.material.icons.sharp.Home
 import androidx.compose.material.icons.sharp.LibraryMusic
 import androidx.compose.material.icons.sharp.MusicNote
 import androidx.compose.material.icons.sharp.Palette
+import androidx.compose.material.icons.sharp.Radio
 import androidx.compose.material.icons.sharp.Person
 import androidx.compose.material.icons.sharp.Psychology
 import androidx.compose.material.icons.sharp.Settings
@@ -748,6 +752,7 @@ val ALL_ICON_CHOICES = listOf(
     "wallpaper" to "Wallpapers",
     "music_note" to "Música",
     "library_music" to "Biblioteca",
+    "radio" to "Radio",
     "face" to "Singulus",
     "vpn_key" to "Llaves",
     "tune" to "Personalización",
@@ -802,6 +807,12 @@ fun resolveOrbitIcon(key: String, style: OrbitIconStyle): ImageVector {
             OrbitIconStyle.ROUNDED -> Icons.Rounded.LibraryMusic
             OrbitIconStyle.SHARP -> Icons.Sharp.LibraryMusic
             OrbitIconStyle.OUTLINED -> Icons.Outlined.LibraryMusic
+        }
+        "radio" -> when (style) {
+            OrbitIconStyle.FILLED -> Icons.Filled.Radio
+            OrbitIconStyle.ROUNDED -> Icons.Rounded.Radio
+            OrbitIconStyle.SHARP -> Icons.Sharp.Radio
+            OrbitIconStyle.OUTLINED -> Icons.Outlined.Radio
         }
         "face" -> when (style) {
             OrbitIconStyle.FILLED -> Icons.Filled.Face

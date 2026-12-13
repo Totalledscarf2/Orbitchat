@@ -388,7 +388,7 @@ data class NavConfig(
     val widthDp: Int = 60,
     val showLabels: Boolean = false,
     val alpha: Float = 0.78f,
-    val itemOrder: List<String> = listOf("home", "intelligence", "atelier", "wallpapers", "music", "singulus", "llaves", "customization", "account"),
+    val itemOrder: List<String> = listOf("home", "intelligence", "atelier", "wallpapers", "music", "radio", "singulus", "llaves", "customization", "account"),
     val hiddenItems: List<String> = emptyList(),
     val iconOverrides: Map<String, String> = emptyMap()
 ) {
@@ -588,6 +588,7 @@ data class HomeDesktopConfig(
             PillarCardConfig("intelligence", "Intelligence", "Modelos IA y búsqueda web", true, "#6B7CFF", "#3E4BC8", "auto_awesome"),
             PillarCardConfig("atelier", "Atelier", "Curaduría estética y estilos", true, "#D95BFF", "#7B33C8", "palette"),
             PillarCardConfig("music", "Music", "Tu música, con Spotify", true, "#3BD3E8", "#1A749A", "music_note"),
+            PillarCardConfig("radio", "Radio", "Emisoras de todo el mundo", true, "#FF7A45", "#D93A7C", "radio"),
             PillarCardConfig("singulus", "Singulus", "Identidades IA y memoria", true, "#3FD09A", "#186F66", "face")
         )
 
