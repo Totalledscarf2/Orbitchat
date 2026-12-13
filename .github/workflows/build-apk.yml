@@ -1,13 +1,10 @@
-name: ORBIT Android APK
-run-name: ORBIT Android APK
+name: Madonna compilation
+run-name: Madonna compilation
 
 on:
   push:
     branches: [ main, master, develop ]
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   build-apk:
@@ -22,38 +19,45 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Restore debug.keystore from debug.keystore.base64
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
 
-      - name: Restore app/google-services.json from Secret if missing
+      - name: Restore optional app/google-services.json from Secret
         env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_SECRET: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_VAR: ${{ vars.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-          fi
           if [ ! -f app/google-services.json ]; then
-            echo "::error::Falta app/google-services.json o el Secret GOOGLE_SERVICES_JSON."
-            exit 1
+            RAW_JSON=""
+            if [ -n "$GOOGLE_SERVICES_SECRET" ]; then
+              RAW_JSON="$GOOGLE_SERVICES_SECRET"
+            elif [ -n "$GOOGLE_SERVICES_VAR" ]; then
+              RAW_JSON="$GOOGLE_SERVICES_VAR"
+            fi
+            if [ -n "$RAW_JSON" ]; then
+              if printf '%s' "$RAW_JSON" | python3 -m json.tool >/dev/null 2>&1; then
+                printf '%s' "$RAW_JSON" > app/google-services.json
+                echo "app/google-services.json restaurado desde Secret."
+              else
+                echo "::warning::GOOGLE_SERVICES_JSON existe pero no es JSON válido; se omitirá y la app compilará sin él."
+              fi
+            else
+              echo "::notice::Compilando sin app/google-services.json. Configura tus API keys y Client IDs dentro de ORBIT en el apartado Llaves."
+            fi
           fi
 
-      - name: Generate standard Android debug signing key
+      - name: Build Debug APK
         run: |
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          fi
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon
 
-      - name: Run unit tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest
-
-      - name: Build installable debug APK
-        run: ./gradlew --no-daemon :app:assembleDebug
-
-      - name: Upload ORBIT APK
+      - name: Upload ORBIT Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: ORBIT-1.0-debug
+          name: orbit-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14

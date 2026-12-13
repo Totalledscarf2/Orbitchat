@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.Log
+import com.example.core.firebase.OrbitFirebaseBootstrap
 import com.example.core.network.SecretsConfig
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -190,6 +191,12 @@ class GeminiAiService {
             return@flow
         }
 
+        if (!OrbitFirebaseBootstrap.isDefaultFirebaseAppReady()) {
+            throw IllegalStateException(
+                "Configura tu Gemini API Key (o las credenciales de Firebase) en el apartado Llaves para usar Gemini."
+            )
+        }
+
         val primaryName = when (modelId) {
             "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen" -> modelId
             else -> "gemini-4-hydrogen"
@@ -261,6 +268,12 @@ class GeminiAiService {
             )
             return extractCleanJson(retryRaw)
                 ?: throw IllegalStateException("Tu Gemini API Key devolvió JSON vacío o malformado tras reintento.")
+        }
+
+        if (!OrbitFirebaseBootstrap.isDefaultFirebaseAppReady()) {
+            throw IllegalStateException(
+                "Configura tu Gemini API Key (o las credenciales de Firebase) en el apartado Llaves para generar estructuras con Gemini."
+            )
         }
 
         fun makeModel(name: String, level: ThinkingLevel) = Firebase.ai.generativeModel(
@@ -340,6 +353,11 @@ class GeminiAiService {
                 jsonMode = false
             )
         }
+        if (!OrbitFirebaseBootstrap.isDefaultFirebaseAppReady()) {
+            throw IllegalStateException(
+                "Configura tu Gemini API Key (o las credenciales de Firebase) en el apartado Llaves para usar Gemini."
+            )
+        }
         val primary = if (systemPrompt == null) defaultPrimaryModel else buildTextModel("gemini-4-hydrogen", ThinkingLevel.LOW, systemPrompt)
         val fallback = if (systemPrompt == null) defaultFallbackModel else buildTextModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, systemPrompt)
         val result = runWithFallback(primary, fallback) { model ->
@@ -356,10 +374,18 @@ class GeminiAiService {
     suspend fun generatePortraitImage(prompt: String, referenceBitmap: Bitmap? = null): Bitmap {
         val userApiKey = SecretsConfig.geminiApiKey
         if (userApiKey.isNotBlank()) {
-            val customBmp = runCatching {
+            val attempt = runCatching {
                 executeUserKeyGenerateImage(userApiKey, prompt, referenceBitmap)
-            }.getOrNull()
-            if (customBmp != null) return customBmp
+            }
+            if (attempt.isSuccess) return attempt.getOrThrow()
+            if (!OrbitFirebaseBootstrap.isDefaultFirebaseAppReady()) {
+                throw (attempt.exceptionOrNull()
+                    ?: IllegalStateException("No se pudo generar la imagen con tu Gemini API Key."))
+            }
+        } else if (!OrbitFirebaseBootstrap.isDefaultFirebaseAppReady()) {
+            throw IllegalStateException(
+                "Configura tu Gemini API Key (o las credenciales de Firebase) en el apartado Llaves para generar imágenes."
+            )
         }
 
         return withTimeout(IMAGE_TIMEOUT_MS) {
@@ -389,10 +415,18 @@ class GeminiAiService {
     ): Bitmap {
         val userApiKey = SecretsConfig.geminiApiKey
         if (userApiKey.isNotBlank()) {
-            val customBmp = runCatching {
+            val attempt = runCatching {
                 executeUserKeyGenerateImage(userApiKey, prompt, referenceBitmap)
-            }.getOrNull()
-            if (customBmp != null) return customBmp
+            }
+            if (attempt.isSuccess) return attempt.getOrThrow()
+            if (!OrbitFirebaseBootstrap.isDefaultFirebaseAppReady()) {
+                throw (attempt.exceptionOrNull()
+                    ?: IllegalStateException("No se pudo generar la imagen con tu Gemini API Key."))
+            }
+        } else if (!OrbitFirebaseBootstrap.isDefaultFirebaseAppReady()) {
+            throw IllegalStateException(
+                "Configura tu Gemini API Key (o las credenciales de Firebase) en el apartado Llaves para generar pósters con IA."
+            )
         }
 
         val modelName = if (useProModel) "gemini-3-pro-image" else "gemini-nano-banana-2.1"

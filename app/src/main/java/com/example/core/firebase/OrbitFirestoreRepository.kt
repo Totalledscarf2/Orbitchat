@@ -1,7 +1,6 @@
 package com.example.core.firebase
 
 import android.content.Context
-import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -19,15 +18,34 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
-class OrbitFirestoreRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+class OrbitFirestoreRepository private constructor(
+    private val appContext: Context?,
+    private val explicitDb: FirebaseFirestore?,
+    private val explicitAuth: FirebaseAuth?
 ) {
-    constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
-    )
+    constructor(db: FirebaseFirestore, auth: FirebaseAuth = Firebase.auth) : this(null, db, auth)
+
+    constructor(context: Context) : this(context.applicationContext, null, null)
+
+    private val db: FirebaseFirestore
+        get() = explicitDb ?: run {
+            val ctx = appContext ?: throw IllegalStateException("Context no disponible para Firestore.")
+            OrbitFirebaseBootstrap.ensureInitialized(ctx)
+            if (!OrbitFirebaseBootstrap.isFirebaseInitialized(ctx)) {
+                throw IllegalStateException("Firebase no está configurado todavía. Añade tus credenciales en Llaves.")
+            }
+            FirebaseFirestore.getInstance(OrbitFirebaseBootstrap.resolveFirestoreDatabaseId(ctx))
+        }
+
+    private val auth: FirebaseAuth
+        get() = explicitAuth ?: run {
+            val ctx = appContext
+            if (ctx != null) OrbitFirebaseBootstrap.ensureInitialized(ctx)
+            if (!OrbitFirebaseBootstrap.isDefaultFirebaseAppReady()) {
+                throw IllegalStateException("Firebase Auth no está configurado todavía. Añade tus credenciales en Llaves.")
+            }
+            Firebase.auth
+        }
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid

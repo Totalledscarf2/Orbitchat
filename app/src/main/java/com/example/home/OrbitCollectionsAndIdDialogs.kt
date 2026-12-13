@@ -81,10 +81,10 @@ fun OrbitIdAndStatusDialog(
                     IntegrationStatusRow(
                         name = "Firebase AI Logic / Gemini",
                         ready = status.firebaseAiReady || status.geminiCustomKeyConfigured,
-                        detail = if (status.geminiCustomKeyConfigured) {
-                            "Activa · Usando tu Gemini API Key personal cifrada en Llaves."
-                        } else {
-                            "Completamente implementada · Motor integrado sin clave (puedes añadir tu API key gratuita en Llaves si deseas)."
+                        detail = when {
+                            status.geminiCustomKeyConfigured -> "Activa · Usando tu Gemini API Key personal cifrada en Llaves."
+                            status.firebaseAiReady -> "Completamente implementada · Motor integrado activo (puedes añadir tu API key gratuita en Llaves)."
+                            else -> "Pendiente: ingresa tu Gemini API Key en el apartado Llaves."
                         }
                     )
                 }

@@ -22,8 +22,13 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
 
-    val auth = FirebaseAuth.getInstance()
-    val currentUser = auth.currentUser
+    val currentUser = runCatching {
+        if (OrbitFirebaseBootstrap.isDefaultFirebaseAppReady()) {
+            FirebaseAuth.getInstance().currentUser
+        } else {
+            null
+        }
+    }.getOrNull()
 
     val providerInfoList = currentUser?.providerData?.map { provider ->
         JSONObject().apply {

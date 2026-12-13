@@ -46,6 +46,7 @@ import com.example.atelier.AtelierViewModel
 import com.example.atelier.LocalOrbitAesthetic
 import com.example.core.OrbitContainer
 import com.example.core.firebase.OrbitCloudSyncCoordinator
+import com.example.core.firebase.OrbitFirebaseBootstrap
 import com.example.core.firebase.authStateFlow
 import com.example.core.firebase.configureAppCheck
 import com.example.core.firebase.signOutOrbit
@@ -91,17 +92,21 @@ import com.example.wallpapers.WallpapersStudioScreen
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 
 class MainActivity : ComponentActivity() {
 
     private val container: OrbitContainer by lazy { OrbitContainer(applicationContext) }
     private val pendingSpotifyCallbackUri = MutableStateFlow<Uri?>(null)
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // MUST initialize App Check before any Firebase / AI Logic / ViewModel usage.
+        // Initialize Vault + Firebase (if bundled or configured in Llaves) before ViewModels.
         configureAppCheck(this, intent)
         enableEdgeToEdge()
         captureSpotifyCallback(intent)
@@ -110,9 +115,23 @@ class MainActivity : ComponentActivity() {
             val credentialManager = remember(applicationContext) {
                 CredentialManager.create(applicationContext)
             }
-            val currentUser by Firebase.auth.authStateFlow().collectAsStateWithLifecycle(
-                initialValue = Firebase.auth.currentUser
-            )
+            val authUserFlow = remember {
+                OrbitFirebaseBootstrap.firebaseReadyFlow.flatMapLatest { ready ->
+                    if (ready && OrbitFirebaseBootstrap.isDefaultFirebaseAppReady()) {
+                        Firebase.auth.authStateFlow()
+                    } else {
+                        flowOf(null)
+                    }
+                }
+            }
+            val initialAuthUser = remember {
+                if (OrbitFirebaseBootstrap.isDefaultFirebaseAppReady()) {
+                    runCatching { Firebase.auth.currentUser }.getOrNull()
+                } else {
+                    null
+                }
+            }
+            val currentUser by authUserFlow.collectAsStateWithLifecycle(initialValue = initialAuthUser)
             val callbackUri by pendingSpotifyCallbackUri.asStateFlow().collectAsStateWithLifecycle()
 
             // Launch directly into ORBIT Home without account by default; user enters Cuenta to sign in.

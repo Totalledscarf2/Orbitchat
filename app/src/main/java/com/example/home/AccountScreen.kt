@@ -183,11 +183,11 @@ fun OrbitAccountScreen(
         item {
             AccountIntegrationCard(
                 title = "ORBIT ID & Cloud Firestore",
-                ready = isSignedIn,
-                detail = if (isSignedIn) {
-                    "Sincronización activa bajo tu UID (Chats, Memoria Inteligente, Code Studio, Atelier, Estilo y Singulus)."
-                } else {
-                    "Implementada · Inicia sesión arriba para sincronizar tus datos y estilos en la nube."
+                ready = isSignedIn || (status.firebaseAiReady && status.googleClientIdReady),
+                detail = when {
+                    isSignedIn -> "Sincronización activa bajo tu UID (Chats, Memoria Inteligente, Code Studio, Atelier, Estilo y Singulus)."
+                    !status.firebaseAiReady || !status.googleClientIdReady -> "Pendiente: añade tu Google Sign-In Client ID y credenciales Firebase en el apartado Llaves para activar ORBIT ID."
+                    else -> "Lista · Inicia sesión arriba con Google para sincronizar tus datos y estilos en la nube."
                 }
             )
         }
@@ -195,10 +195,10 @@ fun OrbitAccountScreen(
             AccountIntegrationCard(
                 title = "Firebase AI Logic / Gemini",
                 ready = status.firebaseAiReady || status.geminiCustomKeyConfigured,
-                detail = if (status.geminiCustomKeyConfigured) {
-                    "Activa · Usando tu Gemini API Key personal cifrada en Llaves."
-                } else {
-                    "Completamente implementada · Motor integrado sin clave (puedes añadir tu API key gratuita en Llaves si deseas)."
+                detail = when {
+                    status.geminiCustomKeyConfigured -> "Activa · Usando tu Gemini API Key personal cifrada en Llaves."
+                    status.firebaseAiReady -> "Completamente implementada · Motor Firebase AI integrado activo (también puedes añadir tu API key en Llaves)."
+                    else -> "Pendiente: ingresa tu Gemini API Key gratuita (o credenciales de Firebase) en el apartado Llaves."
                 }
             )
         }

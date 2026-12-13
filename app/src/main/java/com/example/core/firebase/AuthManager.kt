@@ -8,7 +8,6 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -42,13 +41,16 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
+    if (!OrbitFirebaseBootstrap.ensureInitialized(context)) {
+        onUnauthenticated()
+        return
+    }
     if (Firebase.auth.currentUser != null) {
         onAuthSuccess()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = OrbitFirebaseBootstrap.resolveGoogleWebClientId(context)
+    if (clientId.isBlank()) {
         onUnauthenticated()
         return
     }
@@ -84,10 +86,13 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Configuración de Google Sign-In incompleta: falta default_web_client_id.")
+    if (!OrbitFirebaseBootstrap.ensureInitialized(context)) {
+        onAuthError("Firebase no está configurado aún. Añade tu Firebase API Key, App ID, Project ID y Google Client ID en el apartado Llaves.")
+        return
+    }
+    val clientId = OrbitFirebaseBootstrap.resolveGoogleWebClientId(context)
+    if (clientId.isBlank()) {
+        onAuthError("Falta el Google Sign-In Client ID. Ingresa tu Web Client ID en el apartado Llaves.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -128,7 +133,9 @@ fun signOutOrbit(
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                if (OrbitFirebaseBootstrap.isDefaultFirebaseAppReady()) {
+                    runCatching { Firebase.auth.signOut() }
+                }
                 onSignOutComplete()
             }
         }

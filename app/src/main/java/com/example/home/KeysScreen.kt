@@ -20,9 +20,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Save
@@ -68,8 +71,10 @@ import com.example.atelier.OrbitDepartmentHeader
 import com.example.atelier.OrbitPanel
 import com.example.atelier.chipShape
 import com.example.core.OrbitContainer
+import com.example.core.firebase.OrbitFirebaseBootstrap
 import com.example.core.local.OrbitKeySlot
 import com.example.core.local.OrbitKeysSnapshot
+import com.example.core.network.OrbitIntegrationStatus
 import com.example.core.network.SecretsConfig
 import com.example.core.network.SpotifyRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,6 +95,7 @@ class KeysViewModel(
 ) : ViewModel() {
 
     val snapshot: StateFlow<OrbitKeysSnapshot> = SecretsConfig.snapshotFlow
+    val integrationStatus: StateFlow<OrbitIntegrationStatus> = SecretsConfig.statusFlow
 
     private val _uiState = MutableStateFlow(KeysUiState())
     val uiState: StateFlow<KeysUiState> = _uiState.asStateFlow()
@@ -109,6 +115,7 @@ class KeysViewModel(
             return false
         }
         SecretsConfig.saveKey(slot, clean)
+        OrbitFirebaseBootstrap.ensureInitialized(container.appContext)
         _uiState.update {
             it.copy(
                 statusMessage = "${slot.label} guardada y cifrada en este dispositivo.",
@@ -118,15 +125,110 @@ class KeysViewModel(
         return true
     }
 
+    fun saveFirebaseRuntimeConfig(
+        apiKey: String,
+        appId: String,
+        projectId: String,
+        databaseId: String
+    ): Boolean {
+        val cleanApiKey = apiKey.trim()
+        val cleanAppId = appId.trim()
+        val cleanProjectId = projectId.trim()
+        val cleanDbId = databaseId.trim()
+
+        if (cleanApiKey.isBlank() && cleanAppId.isBlank() && cleanProjectId.isBlank() && cleanDbId.isBlank()) {
+            _uiState.update {
+                it.copy(errorMessage = "Ingresa al menos un campo de Firebase para guardar.", statusMessage = null)
+            }
+            return false
+        }
+        val fields = listOf(cleanApiKey, cleanAppId, cleanProjectId, cleanDbId).filter { it.isNotBlank() }
+        if (fields.any { value -> value.any { it.isWhitespace() } }) {
+            _uiState.update {
+                it.copy(errorMessage = "Los valores de Firebase no deben contener espacios ni saltos de línea.", statusMessage = null)
+            }
+            return false
+        }
+
+        if (cleanApiKey.isNotBlank()) SecretsConfig.saveKey(OrbitKeySlot.FIREBASE_API_KEY, cleanApiKey)
+        if (cleanAppId.isNotBlank()) SecretsConfig.saveKey(OrbitKeySlot.FIREBASE_APP_ID, cleanAppId)
+        if (cleanProjectId.isNotBlank()) SecretsConfig.saveKey(OrbitKeySlot.FIREBASE_PROJECT_ID, cleanProjectId)
+        if (cleanDbId.isNotBlank()) SecretsConfig.saveKey(OrbitKeySlot.FIRESTORE_DATABASE_ID, cleanDbId)
+
+        val initialized = OrbitFirebaseBootstrap.ensureInitialized(container.appContext)
+        _uiState.update {
+            it.copy(
+                statusMessage = if (initialized) {
+                    "Configuración Firebase guardada e inicializada en la app."
+                } else {
+                    "Campos guardados. Completa API Key, App ID y Project ID para activar Firebase."
+                },
+                errorMessage = null
+            )
+        }
+        return true
+    }
+
+    fun importGoogleServicesJson(rawJson: String): Boolean {
+        val parsedResult = OrbitFirebaseBootstrap.parseGoogleServicesJson(
+            rawJson = rawJson,
+            targetPackageName = container.appContext.packageName
+        )
+        return parsedResult.fold(
+            onSuccess = { cfg ->
+                SecretsConfig.saveKey(OrbitKeySlot.FIREBASE_API_KEY, cfg.apiKey)
+                SecretsConfig.saveKey(OrbitKeySlot.FIREBASE_APP_ID, cfg.appId)
+                SecretsConfig.saveKey(OrbitKeySlot.FIREBASE_PROJECT_ID, cfg.projectId)
+                if (cfg.webClientId.isNotBlank()) {
+                    SecretsConfig.saveKey(OrbitKeySlot.GOOGLE_WEB_CLIENT_ID, cfg.webClientId)
+                }
+                val initialized = OrbitFirebaseBootstrap.ensureInitialized(container.appContext)
+                _uiState.update {
+                    it.copy(
+                        statusMessage = if (initialized) {
+                            "Credenciales importadas (${cfg.projectId}) y Firebase activado localmente."
+                        } else {
+                            "Credenciales importadas y cifradas en Llaves."
+                        },
+                        errorMessage = null
+                    )
+                }
+                true
+            },
+            onFailure = { err ->
+                _uiState.update {
+                    it.copy(
+                        errorMessage = err.localizedMessage ?: "El contenido JSON de google-services no es válido.",
+                        statusMessage = null
+                    )
+                }
+                false
+            }
+        )
+    }
+
     fun clearKey(slot: OrbitKeySlot) {
         SecretsConfig.clearKey(slot)
+        OrbitFirebaseBootstrap.ensureInitialized(container.appContext)
         _uiState.update {
             it.copy(statusMessage = "${slot.label} eliminada de la bóveda local.", errorMessage = null)
         }
     }
 
+    fun clearFirebaseConfig() {
+        SecretsConfig.clearKey(OrbitKeySlot.FIREBASE_API_KEY)
+        SecretsConfig.clearKey(OrbitKeySlot.FIREBASE_APP_ID)
+        SecretsConfig.clearKey(OrbitKeySlot.FIREBASE_PROJECT_ID)
+        SecretsConfig.clearKey(OrbitKeySlot.FIRESTORE_DATABASE_ID)
+        OrbitFirebaseBootstrap.ensureInitialized(container.appContext)
+        _uiState.update {
+            it.copy(statusMessage = "Credenciales personalizadas de Firebase eliminadas.", errorMessage = null)
+        }
+    }
+
     fun clearAllKeys() {
         SecretsConfig.clearAllKeys()
+        OrbitFirebaseBootstrap.ensureInitialized(container.appContext)
         _uiState.update {
             it.copy(statusMessage = "Todas las llaves fueron borradas del dispositivo.", errorMessage = null)
         }
@@ -206,19 +308,30 @@ fun OrbitKeysScreen(
     val context = LocalContext.current
 
     val snapshot by keysViewModel.snapshot.collectAsStateWithLifecycle()
+    val status by keysViewModel.integrationStatus.collectAsStateWithLifecycle()
     val uiState by keysViewModel.uiState.collectAsStateWithLifecycle()
 
     var geminiDraft by rememberSaveable { mutableStateOf("") }
     var openRouterDraft by rememberSaveable { mutableStateOf("") }
     var tavilyDraft by rememberSaveable { mutableStateOf("") }
     var spotifyDraft by rememberSaveable { mutableStateOf("") }
+    var googleClientIdDraft by rememberSaveable { mutableStateOf("") }
+    var firebaseApiKeyDraft by rememberSaveable { mutableStateOf("") }
+    var firebaseAppIdDraft by rememberSaveable { mutableStateOf("") }
+    var firebaseProjectIdDraft by rememberSaveable { mutableStateOf("") }
+    var firestoreDbIdDraft by rememberSaveable { mutableStateOf("") }
+
     var showClearAllConfirm by remember { mutableStateOf(false) }
+    var showImportJsonDialog by remember { mutableStateOf(false) }
+    var googleServicesJsonDraft by remember { mutableStateOf("") }
 
     val configuredCount = listOf(
         snapshot.geminiConfigured,
         snapshot.openRouterConfigured,
         snapshot.tavilyConfigured,
-        snapshot.spotifyConfigured
+        snapshot.spotifyConfigured,
+        snapshot.googleClientIdConfigured,
+        snapshot.firebaseApiKeyConfigured && snapshot.firebaseAppIdConfigured && snapshot.firebaseProjectIdConfigured
     ).count { it }
 
     LazyColumn(
@@ -232,9 +345,9 @@ fun OrbitKeysScreen(
         item {
             OrbitDepartmentHeader(
                 title = "Llaves",
-                subtitle = "Bóveda local para tus API Keys y clave de Spotify",
+                subtitle = "Bóveda local para API Keys, Client IDs y Firebase",
                 accent = c.primary,
-                badge = "$configuredCount/4 ACTIVAS · AES-256 LOCAL"
+                badge = "$configuredCount/6 ACTIVAS · AES-256 LOCAL"
             )
         }
 
@@ -245,12 +358,12 @@ fun OrbitKeysScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(Icons.Default.Security, contentDescription = null, tint = c.primary, modifier = Modifier.size(22.dp))
-                    Text("Sin secretos en el frontend", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                    Text("Sin secretos obligatorios al compilar", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Ninguna API key ni credencial externa se compila en la app ni se sube a servidores propios. " +
-                        "Las llaves que ingreses aquí se cifran localmente con Android Keystore (AES-256-GCM) y solo salen hacia su proveedor al usar cada función.",
+                    "ORBIT compila y arranca sin requerir google-services.json ni claves embebidas. " +
+                        "Todas las API keys y Client IDs que guardes aquí se cifran en tu dispositivo con Android Keystore (AES-256-GCM).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = c.textSecondary
                 )
@@ -258,7 +371,11 @@ fun OrbitKeysScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = c.tertiary, modifier = Modifier.size(16.dp))
                     Text(
-                        "Si dejas Gemini vacío, ORBIT usa el motor integrado sin clave mediante App Check; si pegas tu clave gratuita de Google AI Studio, se usará automáticamente.",
+                        if (status.firebaseAiReady) {
+                            "Firebase activo (${if (status.firebaseBundled) "compilado" else "Llaves"}). Si añades tu Gemini API Key, se priorizará automáticamente."
+                        } else {
+                            "Modo directo sin Firebase: pega tu Gemini API Key abajo para usar todas las funciones de IA inmediatamente."
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = c.tertiary
                     )
@@ -303,7 +420,7 @@ fun OrbitKeysScreen(
         item {
             KeyEntryCard(
                 title = "Gemini API Key (Google AI Studio)",
-                description = "Opcional: pega tu API key gratuita de aistudio.google.com para usar tu propia cuota en Intelligence, Atelier y Singulus. Si se deja vacía, funciona el respaldo integrado.",
+                description = "Pega tu API key de aistudio.google.com para Intelligence, Atelier, Posters, Wallpapers y Singulus. Funciona incluso sin Firebase ni google-services.json.",
                 placeholder = "AIza...",
                 configured = snapshot.geminiConfigured,
                 maskedValue = snapshot.geminiMasked,
@@ -321,7 +438,7 @@ fun OrbitKeysScreen(
                 accent = c.tertiary,
                 inputTestTag = "keys_gemini_input",
                 saveTestTag = "keys_gemini_save",
-                inactiveStatusText = "Opcional · Integrado activo",
+                inactiveStatusText = if (status.firebaseAiReady) "Opcional · Firebase activo" else "Requerida sin Firebase",
                 extraAction = {
                     OutlinedButton(
                         onClick = { keysViewModel.testGeminiKey(geminiDraft) },
@@ -401,7 +518,7 @@ fun OrbitKeysScreen(
 
         item {
             KeyEntryCard(
-                title = "Clave de Spotify (Client ID)",
+                title = "Spotify Client ID",
                 description = if (spotifyConnected) {
                     "Tu cuenta de Spotify está vinculada con OAuth 2.0 PKCE. No se requiere Client Secret en Android."
                 } else {
@@ -424,6 +541,7 @@ fun OrbitKeysScreen(
                 accent = aes.departmentAccents.music,
                 inputTestTag = "keys_spotify_input",
                 saveTestTag = "keys_spotify_save",
+                maskInput = false,
                 headerFooter = {
                     Surface(
                         shape = aes.chipShape(),
@@ -467,6 +585,72 @@ fun OrbitKeysScreen(
             )
         }
 
+        item {
+            KeyEntryCard(
+                title = "Google Sign-In Client ID (OAuth Web)",
+                description = "OAuth 2.0 Web Client ID para iniciar sesión con Google (ORBIT ID) cuando la app se compila sin google-services.json.",
+                placeholder = "1234567890-xxxx.apps.googleusercontent.com",
+                configured = snapshot.googleClientIdConfigured,
+                maskedValue = snapshot.googleClientIdMasked,
+                draftValue = googleClientIdDraft,
+                onDraftChange = { googleClientIdDraft = it },
+                onSave = {
+                    if (keysViewModel.saveKey(OrbitKeySlot.GOOGLE_WEB_CLIENT_ID, googleClientIdDraft)) {
+                        googleClientIdDraft = ""
+                    }
+                },
+                onClear = {
+                    keysViewModel.clearKey(OrbitKeySlot.GOOGLE_WEB_CLIENT_ID)
+                    googleClientIdDraft = ""
+                },
+                accent = c.primary,
+                inputTestTag = "keys_google_client_id_input",
+                saveTestTag = "keys_google_client_id_save",
+                inactiveStatusText = if (status.googleClientIdReady) "Activo (compilado)" else "Sin configurar",
+                maskInput = false,
+                iconOverride = Icons.Default.AccountCircle
+            )
+        }
+
+        item {
+            FirebaseRuntimeConfigCard(
+                snapshot = snapshot,
+                firebaseReady = status.firebaseAiReady,
+                firebaseBundled = status.firebaseBundled,
+                apiKeyDraft = firebaseApiKeyDraft,
+                onApiKeyChange = { firebaseApiKeyDraft = it },
+                appIdDraft = firebaseAppIdDraft,
+                onAppIdChange = { firebaseAppIdDraft = it },
+                projectIdDraft = firebaseProjectIdDraft,
+                onProjectIdChange = { firebaseProjectIdDraft = it },
+                databaseIdDraft = firestoreDbIdDraft,
+                onDatabaseIdChange = { firestoreDbIdDraft = it },
+                onSaveAll = {
+                    if (keysViewModel.saveFirebaseRuntimeConfig(
+                            apiKey = firebaseApiKeyDraft,
+                            appId = firebaseAppIdDraft,
+                            projectId = firebaseProjectIdDraft,
+                            databaseId = firestoreDbIdDraft
+                        )
+                    ) {
+                        firebaseApiKeyDraft = ""
+                        firebaseAppIdDraft = ""
+                        firebaseProjectIdDraft = ""
+                        firestoreDbIdDraft = ""
+                    }
+                },
+                onOpenImportJson = { showImportJsonDialog = true },
+                onClearFirebase = {
+                    keysViewModel.clearFirebaseConfig()
+                    firebaseApiKeyDraft = ""
+                    firebaseAppIdDraft = ""
+                    firebaseProjectIdDraft = ""
+                    firestoreDbIdDraft = ""
+                },
+                accent = c.tertiary
+            )
+        }
+
         if (configuredCount > 0) {
             item {
                 OrbitActionButton(
@@ -480,6 +664,50 @@ fun OrbitKeysScreen(
         }
     }
 
+    if (showImportJsonDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportJsonDialog = false },
+            containerColor = c.surfaceOpaque,
+            title = { Text("Importar google-services.json", color = c.textPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Pega el contenido de tu google-services.json. Se extraerán automáticamente Firebase API Key, App ID, Project ID y Google Client ID en tu bóveda cifrada local.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.textSecondary
+                    )
+                    OutlinedTextField(
+                        value = googleServicesJsonDraft,
+                        onValueChange = { googleServicesJsonDraft = it },
+                        label = { Text("Contenido JSON") },
+                        placeholder = { Text("{ \"project_info\": { ... } }") },
+                        minLines = 5,
+                        maxLines = 9,
+                        modifier = Modifier.fillMaxWidth().testTag("keys_import_json_input")
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (keysViewModel.importGoogleServicesJson(googleServicesJsonDraft)) {
+                            googleServicesJsonDraft = ""
+                            showImportJsonDialog = false
+                        }
+                    },
+                    enabled = googleServicesJsonDraft.isNotBlank()
+                ) {
+                    Text("Importar y activar", color = c.primary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportJsonDialog = false }) {
+                    Text("Cancelar", color = c.textSecondary)
+                }
+            }
+        )
+    }
+
     if (showClearAllConfirm) {
         AlertDialog(
             onDismissRequest = { showClearAllConfirm = false },
@@ -487,7 +715,7 @@ fun OrbitKeysScreen(
             title = { Text("¿Eliminar todas las llaves?", color = c.textPrimary) },
             text = {
                 Text(
-                    "Se borrarán Gemini API Key, OpenRouter API Key, Tavily API Key y Spotify Client ID de la bóveda local de este dispositivo.",
+                    "Se borrarán todas las API keys, Client IDs y credenciales de Firebase guardadas en la bóveda local de este dispositivo.",
                     color = c.textSecondary
                 )
             },
@@ -499,6 +727,11 @@ fun OrbitKeysScreen(
                         openRouterDraft = ""
                         tavilyDraft = ""
                         spotifyDraft = ""
+                        googleClientIdDraft = ""
+                        firebaseApiKeyDraft = ""
+                        firebaseAppIdDraft = ""
+                        firebaseProjectIdDraft = ""
+                        firestoreDbIdDraft = ""
                         showClearAllConfirm = false
                     }
                 ) {
@@ -511,6 +744,196 @@ fun OrbitKeysScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun FirebaseRuntimeConfigCard(
+    snapshot: OrbitKeysSnapshot,
+    firebaseReady: Boolean,
+    firebaseBundled: Boolean,
+    apiKeyDraft: String,
+    onApiKeyChange: (String) -> Unit,
+    appIdDraft: String,
+    onAppIdChange: (String) -> Unit,
+    projectIdDraft: String,
+    onProjectIdChange: (String) -> Unit,
+    databaseIdDraft: String,
+    onDatabaseIdChange: (String) -> Unit,
+    onSaveAll: () -> Unit,
+    onOpenImportJson: () -> Unit,
+    onClearFirebase: () -> Unit,
+    accent: Color
+) {
+    val aes = LocalOrbitAesthetic.current
+    val c = aes.colors
+    var revealApiKey by remember { mutableStateOf(false) }
+
+    val customConfigured = snapshot.firebaseApiKeyConfigured &&
+        snapshot.firebaseAppIdConfigured &&
+        snapshot.firebaseProjectIdConfigured
+    val anyCustomSaved = snapshot.firebaseApiKeyConfigured ||
+        snapshot.firebaseAppIdConfigured ||
+        snapshot.firebaseProjectIdConfigured ||
+        snapshot.firestoreDatabaseIdConfigured
+
+    OrbitPanel(accentColor = if (firebaseReady) accent else c.border) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = if (firebaseReady) Icons.Default.CheckCircle else Icons.Default.Cloud,
+                    contentDescription = null,
+                    tint = if (firebaseReady) accent else c.textSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text("Firebase Runtime (reemplaza google-services.json)", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+            }
+            Text(
+                text = when {
+                    customConfigured -> "Activo (Llaves)"
+                    firebaseBundled && firebaseReady -> "Activo (compilado)"
+                    firebaseReady -> "Activo"
+                    else -> "Opcional · Modo local"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (firebaseReady) accent else c.textSecondary
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Si compilaste la app sin google-services.json y quieres activar Cloud Firestore u ORBIT ID, ingresa estos datos aquí o impórtalos con 1 toque desde tu JSON.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = c.textSecondary
+        )
+
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = apiKeyDraft,
+            onValueChange = onApiKeyChange,
+            singleLine = true,
+            label = {
+                Text(
+                    if (snapshot.firebaseApiKeyConfigured) {
+                        "Firebase API Key (${snapshot.firebaseApiKeyMasked})"
+                    } else {
+                        "Firebase API Key (current_key)"
+                    }
+                )
+            },
+            placeholder = { Text("AIzaSy...") },
+            visualTransformation = if (revealApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+            trailingIcon = {
+                IconButton(onClick = { revealApiKey = !revealApiKey }) {
+                    Icon(
+                        imageVector = if (revealApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = if (revealApiKey) "Ocultar Firebase API Key" else "Mostrar Firebase API Key",
+                        tint = c.textSecondary
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth().testTag("keys_firebase_api_key_input")
+        )
+
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = appIdDraft,
+            onValueChange = onAppIdChange,
+            singleLine = true,
+            label = {
+                Text(
+                    if (snapshot.firebaseAppIdConfigured) {
+                        "Firebase App ID (${snapshot.firebaseAppIdMasked})"
+                    } else {
+                        "Firebase App ID (mobilesdk_app_id)"
+                    }
+                )
+            },
+            placeholder = { Text("1:1234567890:android:abcdef123456") },
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+            modifier = Modifier.fillMaxWidth().testTag("keys_firebase_app_id_input")
+        )
+
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = projectIdDraft,
+            onValueChange = onProjectIdChange,
+            singleLine = true,
+            label = {
+                Text(
+                    if (snapshot.firebaseProjectIdConfigured) {
+                        "Firebase Project ID (${snapshot.firebaseProjectIdMasked})"
+                    } else {
+                        "Firebase Project ID (project_id)"
+                    }
+                )
+            },
+            placeholder = { Text("mi-proyecto-firebase") },
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+            modifier = Modifier.fillMaxWidth().testTag("keys_firebase_project_id_input")
+        )
+
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = databaseIdDraft,
+            onValueChange = onDatabaseIdChange,
+            singleLine = true,
+            label = {
+                Text(
+                    if (snapshot.firestoreDatabaseIdConfigured) {
+                        "Firestore Database ID (${snapshot.firestoreDatabaseIdMasked})"
+                    } else {
+                        "Firestore Database ID (opcional, por defecto incluido)"
+                    }
+                )
+            },
+            placeholder = { Text("(default)") },
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+            modifier = Modifier.fillMaxWidth().testTag("keys_firestore_db_id_input")
+        )
+
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OrbitActionButton(
+                text = "Guardar Firebase",
+                icon = Icons.Default.Save,
+                enabled = apiKeyDraft.isNotBlank() || appIdDraft.isNotBlank() || projectIdDraft.isNotBlank() || databaseIdDraft.isNotBlank(),
+                onClick = onSaveAll,
+                accent = accent,
+                modifier = Modifier.weight(1f).testTag("keys_firebase_save")
+            )
+            OutlinedButton(
+                onClick = onOpenImportJson,
+                shape = aes.chipShape(),
+                modifier = Modifier.testTag("keys_import_json_button")
+            ) {
+                Icon(Icons.Default.DataObject, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Pegar JSON")
+            }
+            if (anyCustomSaved) {
+                IconButton(onClick = onClearFirebase) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = "Eliminar configuración Firebase",
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -529,11 +952,13 @@ private fun KeyEntryCard(
     inputTestTag: String,
     saveTestTag: String,
     inactiveStatusText: String = "Sin configurar",
+    maskInput: Boolean = true,
+    iconOverride: androidx.compose.ui.graphics.vector.ImageVector = Icons.Default.VpnKey,
     headerFooter: (@Composable () -> Unit)? = null,
     extraAction: (@Composable () -> Unit)? = null
 ) {
     val c = LocalOrbitAesthetic.current.colors
-    var revealText by remember { mutableStateOf(false) }
+    var revealText by remember { mutableStateOf(!maskInput) }
 
     OrbitPanel(accentColor = if (configured) accent else c.border) {
         Row(
@@ -547,7 +972,7 @@ private fun KeyEntryCard(
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(
-                    imageVector = if (configured) Icons.Default.CheckCircle else Icons.Default.VpnKey,
+                    imageVector = if (configured) Icons.Default.CheckCircle else iconOverride,
                     contentDescription = null,
                     tint = if (configured) accent else c.textSecondary,
                     modifier = Modifier.size(20.dp)
@@ -574,18 +999,18 @@ private fun KeyEntryCard(
             value = draftValue,
             onValueChange = onDraftChange,
             singleLine = true,
-            label = { Text(if (configured) "Reemplazar clave ($maskedValue)" else "Ingresar clave") },
+            label = { Text(if (configured) "Reemplazar valor ($maskedValue)" else "Ingresar valor") },
             placeholder = { Text(placeholder) },
             visualTransformation = if (revealText) VisualTransformation.None else PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(
                 autoCorrectEnabled = false,
-                keyboardType = KeyboardType.Password
+                keyboardType = if (maskInput) KeyboardType.Password else KeyboardType.Ascii
             ),
             trailingIcon = {
                 IconButton(onClick = { revealText = !revealText }) {
                     Icon(
                         imageVector = if (revealText) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                        contentDescription = if (revealText) "Ocultar clave" else "Mostrar clave",
+                        contentDescription = if (revealText) "Ocultar valor" else "Mostrar valor",
                         tint = c.textSecondary
                     )
                 }

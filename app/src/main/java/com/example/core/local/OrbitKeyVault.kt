@@ -18,7 +18,12 @@ enum class OrbitKeySlot(val storageKey: String, val label: String) {
     GEMINI("enc_gemini_api_key", "Gemini API Key"),
     OPENROUTER("enc_openrouter_api_key", "OpenRouter API Key"),
     TAVILY("enc_tavily_api_key", "Tavily API Key"),
-    SPOTIFY_CLIENT_ID("enc_spotify_client_id", "Spotify Client ID")
+    SPOTIFY_CLIENT_ID("enc_spotify_client_id", "Spotify Client ID"),
+    GOOGLE_WEB_CLIENT_ID("enc_google_web_client_id", "Google Sign-In Client ID"),
+    FIREBASE_API_KEY("enc_firebase_api_key", "Firebase API Key"),
+    FIREBASE_APP_ID("enc_firebase_app_id", "Firebase App ID"),
+    FIREBASE_PROJECT_ID("enc_firebase_project_id", "Firebase Project ID"),
+    FIRESTORE_DATABASE_ID("enc_firestore_database_id", "Firestore Database ID")
 }
 
 data class OrbitKeysSnapshot(
@@ -29,7 +34,17 @@ data class OrbitKeysSnapshot(
     val tavilyConfigured: Boolean = false,
     val tavilyMasked: String = "",
     val spotifyConfigured: Boolean = false,
-    val spotifyMasked: String = ""
+    val spotifyMasked: String = "",
+    val googleClientIdConfigured: Boolean = false,
+    val googleClientIdMasked: String = "",
+    val firebaseApiKeyConfigured: Boolean = false,
+    val firebaseApiKeyMasked: String = "",
+    val firebaseAppIdConfigured: Boolean = false,
+    val firebaseAppIdMasked: String = "",
+    val firebaseProjectIdConfigured: Boolean = false,
+    val firebaseProjectIdMasked: String = "",
+    val firestoreDatabaseIdConfigured: Boolean = false,
+    val firestoreDatabaseIdMasked: String = ""
 )
 
 class OrbitKeyVault(context: Context) {
@@ -48,6 +63,21 @@ class OrbitKeyVault(context: Context) {
     @Volatile
     private var spotifyCache: String = ""
 
+    @Volatile
+    private var googleClientIdCache: String = ""
+
+    @Volatile
+    private var firebaseApiKeyCache: String = ""
+
+    @Volatile
+    private var firebaseAppIdCache: String = ""
+
+    @Volatile
+    private var firebaseProjectIdCache: String = ""
+
+    @Volatile
+    private var firestoreDatabaseIdCache: String = ""
+
     private val _snapshot = MutableStateFlow(OrbitKeysSnapshot())
     val snapshot: StateFlow<OrbitKeysSnapshot> = _snapshot.asStateFlow()
 
@@ -56,6 +86,11 @@ class OrbitKeyVault(context: Context) {
         openRouterCache = readDecrypted(OrbitKeySlot.OPENROUTER)
         tavilyCache = readDecrypted(OrbitKeySlot.TAVILY)
         spotifyCache = readDecrypted(OrbitKeySlot.SPOTIFY_CLIENT_ID)
+        googleClientIdCache = readDecrypted(OrbitKeySlot.GOOGLE_WEB_CLIENT_ID)
+        firebaseApiKeyCache = readDecrypted(OrbitKeySlot.FIREBASE_API_KEY)
+        firebaseAppIdCache = readDecrypted(OrbitKeySlot.FIREBASE_APP_ID)
+        firebaseProjectIdCache = readDecrypted(OrbitKeySlot.FIREBASE_PROJECT_ID)
+        firestoreDatabaseIdCache = readDecrypted(OrbitKeySlot.FIRESTORE_DATABASE_ID)
         publishSnapshot()
     }
 
@@ -63,6 +98,11 @@ class OrbitKeyVault(context: Context) {
     fun getOpenRouterApiKey(): String = openRouterCache
     fun getTavilyApiKey(): String = tavilyCache
     fun getSpotifyClientId(): String = spotifyCache
+    fun getGoogleWebClientId(): String = googleClientIdCache
+    fun getFirebaseApiKey(): String = firebaseApiKeyCache
+    fun getFirebaseAppId(): String = firebaseAppIdCache
+    fun getFirebaseProjectId(): String = firebaseProjectIdCache
+    fun getFirestoreDatabaseId(): String = firestoreDatabaseIdCache
 
     fun saveKey(slot: OrbitKeySlot, rawValue: String) {
         val clean = sanitizeInput(rawValue)
@@ -72,38 +112,38 @@ class OrbitKeyVault(context: Context) {
         }
         val encrypted = encryptValue(clean)
         prefs.edit().putString(slot.storageKey, encrypted).apply()
-        when (slot) {
-            OrbitKeySlot.GEMINI -> geminiCache = clean
-            OrbitKeySlot.OPENROUTER -> openRouterCache = clean
-            OrbitKeySlot.TAVILY -> tavilyCache = clean
-            OrbitKeySlot.SPOTIFY_CLIENT_ID -> spotifyCache = clean
-        }
+        setCache(slot, clean)
         publishSnapshot()
     }
 
     fun clearKey(slot: OrbitKeySlot) {
         prefs.edit().remove(slot.storageKey).apply()
-        when (slot) {
-            OrbitKeySlot.GEMINI -> geminiCache = ""
-            OrbitKeySlot.OPENROUTER -> openRouterCache = ""
-            OrbitKeySlot.TAVILY -> tavilyCache = ""
-            OrbitKeySlot.SPOTIFY_CLIENT_ID -> spotifyCache = ""
-        }
+        setCache(slot, "")
         publishSnapshot()
     }
 
     fun clearAll() {
-        prefs.edit()
-            .remove(OrbitKeySlot.GEMINI.storageKey)
-            .remove(OrbitKeySlot.OPENROUTER.storageKey)
-            .remove(OrbitKeySlot.TAVILY.storageKey)
-            .remove(OrbitKeySlot.SPOTIFY_CLIENT_ID.storageKey)
-            .apply()
-        geminiCache = ""
-        openRouterCache = ""
-        tavilyCache = ""
-        spotifyCache = ""
+        val editor = prefs.edit()
+        OrbitKeySlot.entries.forEach { slot ->
+            editor.remove(slot.storageKey)
+            setCache(slot, "")
+        }
+        editor.apply()
         publishSnapshot()
+    }
+
+    private fun setCache(slot: OrbitKeySlot, value: String) {
+        when (slot) {
+            OrbitKeySlot.GEMINI -> geminiCache = value
+            OrbitKeySlot.OPENROUTER -> openRouterCache = value
+            OrbitKeySlot.TAVILY -> tavilyCache = value
+            OrbitKeySlot.SPOTIFY_CLIENT_ID -> spotifyCache = value
+            OrbitKeySlot.GOOGLE_WEB_CLIENT_ID -> googleClientIdCache = value
+            OrbitKeySlot.FIREBASE_API_KEY -> firebaseApiKeyCache = value
+            OrbitKeySlot.FIREBASE_APP_ID -> firebaseAppIdCache = value
+            OrbitKeySlot.FIREBASE_PROJECT_ID -> firebaseProjectIdCache = value
+            OrbitKeySlot.FIRESTORE_DATABASE_ID -> firestoreDatabaseIdCache = value
+        }
     }
 
     private fun publishSnapshot() {
@@ -115,7 +155,17 @@ class OrbitKeyVault(context: Context) {
             tavilyConfigured = tavilyCache.isNotBlank(),
             tavilyMasked = maskSecret(tavilyCache),
             spotifyConfigured = spotifyCache.isNotBlank(),
-            spotifyMasked = maskSecret(spotifyCache)
+            spotifyMasked = maskSecret(spotifyCache),
+            googleClientIdConfigured = googleClientIdCache.isNotBlank(),
+            googleClientIdMasked = maskSecret(googleClientIdCache),
+            firebaseApiKeyConfigured = firebaseApiKeyCache.isNotBlank(),
+            firebaseApiKeyMasked = maskSecret(firebaseApiKeyCache),
+            firebaseAppIdConfigured = firebaseAppIdCache.isNotBlank(),
+            firebaseAppIdMasked = maskSecret(firebaseAppIdCache),
+            firebaseProjectIdConfigured = firebaseProjectIdCache.isNotBlank(),
+            firebaseProjectIdMasked = firebaseProjectIdCache,
+            firestoreDatabaseIdConfigured = firestoreDatabaseIdCache.isNotBlank(),
+            firestoreDatabaseIdMasked = firestoreDatabaseIdCache
         )
     }
 
