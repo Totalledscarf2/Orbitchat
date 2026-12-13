@@ -1,10 +1,13 @@
-name: Madonna compilation
-run-name: Madonna compilation
+name: ORBIT Android APK
+run-name: ORBIT Android APK
 
 on:
   push:
     branches: [ main, master, develop ]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-apk:
@@ -19,13 +22,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
-      - name: Restore debug.keystore from debug.keystore.base64
-        run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          fi
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Restore app/google-services.json from Secret if missing
         env:
@@ -35,17 +34,32 @@ jobs:
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
           fi
           if [ ! -f app/google-services.json ]; then
-            echo "::error::Falta app/google-services.json (descárgalo del ZIP del proyecto o añádelo como Secret GOOGLE_SERVICES_JSON en GitHub)."
+            echo "::error::Falta app/google-services.json o el Secret GOOGLE_SERVICES_JSON."
             exit 1
           fi
 
-      - name: Build Debug APK
+      - name: Generate standard Android debug signing key
         run: |
-          chmod +x gradlew
-          ./gradlew :app:assembleDebug --no-daemon
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \\
+              -keystore debug.keystore \\
+              -storepass android \\
+              -alias androiddebugkey \\
+              -keypass android \\
+              -keyalg RSA -keysize 2048 -validity 10000 \\
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
-      - name: Upload ORBIT Debug APK
+      - name: Run unit tests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
+
+      - name: Build installable debug APK
+        run: ./gradlew --no-daemon :app:assembleDebug
+
+      - name: Upload ORBIT APK
         uses: actions/upload-artifact@v4
         with:
-          name: orbit-debug-apk
+          name: ORBIT-1.0-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
