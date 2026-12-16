@@ -749,7 +749,11 @@ fun ConfigurablePlayerWidget(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (track != null) "En reproducción" else "Sin reproducción",
+                    text = when {
+                                track == null -> "Sin reproducción"
+                                spotifyPlayback.isPlaying -> "En reproducción"
+                                else -> "En pausa"
+                            },
                     style = MaterialTheme.typography.labelSmall,
                     color = panelAccent
                 )
