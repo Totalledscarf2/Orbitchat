@@ -8,6 +8,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +51,12 @@ interface CachedAiModelDao {
 
     @Query("DELETE FROM cached_ai_models WHERE provider = :provider")
     suspend fun clearProvider(provider: String)
+
+    @Transaction
+    suspend fun replaceProvider(provider: String, models: List<CachedAiModelEntity>) {
+        clearProvider(provider)
+        upsertAll(models)
+    }
 }
 
 @Dao

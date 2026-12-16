@@ -296,8 +296,10 @@ class OrbitFirestoreRepository private constructor(
         sourcesJson: String,
         hasAttachment: Boolean,
         tokensDelta: Long,
-        costDeltaUsd: Double
+        costDeltaUsd: Double,
+        replaceAssistantId: String? = null
     ): Result<Unit> {
+        require(replaceAssistantId == null || role == "assistant")
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
         val convRef = db.collection("users").document(uid).collection("conversations").document(conversationId)
         val msgRef = convRef.collection("messages").document()
@@ -318,6 +320,10 @@ class OrbitFirestoreRepository private constructor(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+                // Message updates are forbidden by existing rules. Create and delete atomically instead.
+                if (replaceAssistantId != null) {
+                    batch.delete(convRef.collection("messages").document(replaceAssistantId))
+                }
                 batch.update(
                     convRef,
                     mapOf(
@@ -325,7 +331,7 @@ class OrbitFirestoreRepository private constructor(
                         "modelName" to modelName.take(120),
                         "provider" to provider,
                         "lastMessagePreview" to content.replace('\n', ' ').take(280),
-                        "messageCount" to FieldValue.increment(1L),
+                        "messageCount" to FieldValue.increment(if (replaceAssistantId == null) 1L else 0L),
                         "totalTokensUsed" to FieldValue.increment(tokensDelta.coerceAtLeast(0L)),
                         "estimatedCostUsd" to FieldValue.increment(costDeltaUsd.coerceAtLeast(0.0)),
                         "updatedAt" to FieldValue.serverTimestamp()
