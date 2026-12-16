@@ -34,7 +34,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -219,6 +222,12 @@ private fun OrbitEcosystemApp(
     val atelierSavedPackages by atelierViewModel.savedPackages.collectAsStateWithLifecycle()
     val musicSession by musicViewModel.session.collectAsStateWithLifecycle()
     val musicState by musicViewModel.uiState.collectAsStateWithLifecycle()
+    val playbackLifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(musicViewModel, playbackLifecycle) {
+        playbackLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            musicViewModel.observePlaybackWhileActive()
+        }
+    }
 
     val effectiveProfile = remember(activeProfile, atelierState.previewPackage) {
         atelierState.previewPackage?.let { previewPkg ->

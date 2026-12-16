@@ -8,18 +8,26 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
@@ -50,7 +58,8 @@ data class SpotifyTrackItem(
     val imageUrl: String,
     val uri: String,
     val durationMs: Long,
-    val saved: Boolean = false
+    val saved: Boolean = false,
+    val linkedFromUri: String = ""
 )
 
 data class SpotifyPlaylistItem(
@@ -91,7 +100,8 @@ data class SpotifyPlaybackState(
     val progressMs: Long = 0L,
     val durationMs: Long = 0L,
     val activeDeviceName: String = "",
-    val activeDeviceId: String = ""
+    val activeDeviceId: String = "",
+    val changedAtMs: Long = 0L
 )
 
 sealed interface SpotifyActionResult {
@@ -120,6 +130,8 @@ class SpotifyRepository(
         private val KEY_VERIFIER = stringPreferencesKey("pkce_verifier")
         private val KEY_STATE = stringPreferencesKey("oauth_state")
     }
+
+    private val tokenMutex = Mutex()
 
     val sessionFlow: Flow<SpotifySession> = context.spotifyDataStore.data.map { prefs ->
         val access = prefs[KEY_ACCESS].orEmpty()
@@ -211,11 +223,14 @@ class SpotifyRepository(
         }
     }
 
-    suspend fun disconnect() {
+    suspend fun disconnect() = tokenMutex.withLock {
         context.spotifyDataStore.edit { it.clear() }
+        Unit
     }
 
-    private suspend fun getValidAccessToken(): String = withContext(Dispatchers.IO) {
+    private suspend fun getValidAccessToken(): String = tokenMutex.withLock { readAccessToken() }
+
+    private suspend fun readAccessToken(): String = withContext(Dispatchers.IO) {
         val prefs = context.spotifyDataStore.data.first()
         val access = prefs[KEY_ACCESS].orEmpty()
         val refresh = prefs[KEY_REFRESH].orEmpty()
@@ -386,18 +401,42 @@ class SpotifyRepository(
     }
 
     suspend fun getPlaybackState(): SpotifyPlaybackState? {
-        val json = apiGet("/me/player")
-        if (json.length() == 0) return null
-        val item = json.optJSONObject("item")
-        val device = json.optJSONObject("device")
-        return SpotifyPlaybackState(
-            isPlaying = json.optBoolean("is_playing", false),
-            track = item?.let { parseTrack(it, saved = false) },
-            progressMs = json.optLong("progress_ms", 0L),
-            durationMs = item?.optLong("duration_ms", 0L) ?: 0L,
-            activeDeviceName = device?.optString("name", "").orEmpty(),
-            activeDeviceId = device?.optString("id", "").orEmpty()
-        )
+        val token = getValidAccessToken()
+        // Playback State already uses the scope granted to existing sessions and includes device information.
+        // Never substitute the recently-played list for this live snapshot.
+        val request = Request.Builder().url("https://api.spotify.com/v1/me/player")
+            .addHeader("Authorization", "Bearer $token")
+            .get()
+            .build()
+        return suspendCancellableCoroutine { continuation ->
+            val call = httpClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resumeWith(Result.failure(e))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { result ->
+                        if (!continuation.isActive) return
+                        val parsed = runCatching {
+                            when (result.code) {
+                                204 -> null
+                                429 -> throw SpotifyPlaybackRateLimit(SpotifyPlaybackWire.retryDelayMs(result.header("Retry-After")))
+                                401, 403 -> throw IllegalStateException("Spotify no autorizó leer el reproductor. Reconecta tu cuenta en Music.")
+                                else -> {
+                                    if (!result.isSuccessful) throw IOException("No se pudo consultar la reproducción de Spotify (HTTP ${result.code}).")
+                                    val raw = result.body?.string().orEmpty()
+                                    if (raw.isBlank()) throw IOException("Spotify devolvió un estado de reproducción vacío.")
+                                    SpotifyPlaybackWire.parse(JSONObject(raw))
+                                }
+                            }
+                        }
+                        if (continuation.isActive) continuation.resumeWith(parsed)
+                    }
+                }
+            })
+        }
     }
 
     suspend fun playUri(uri: String?, deviceId: String? = null): SpotifyActionResult {
@@ -466,28 +505,15 @@ class SpotifyRepository(
                     else -> SpotifyActionResult.Error("Spotify HTTP ${res.code}: ${extractSpotifyError(raw)}")
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             SpotifyActionResult.Error(e.localizedMessage ?: "Error de conexión con Spotify.")
         }
     }
 
-    private fun parseTrack(track: JSONObject, saved: Boolean): SpotifyTrackItem {
-        val artists = track.optJSONArray("artists")
-        val artistName = (0 until (artists?.length() ?: 0)).joinToString(", ") {
-            artists?.optJSONObject(it)?.optString("name", "").orEmpty()
-        }
-        val albumObj = track.optJSONObject("album")
-        return SpotifyTrackItem(
-            id = track.optString("id", ""),
-            title = track.optString("name", "Sin título"),
-            artist = artistName.ifBlank { "Artista desconocido" },
-            album = albumObj?.optString("name", "") ?: "",
-            imageUrl = albumObj?.optJSONArray("images")?.optJSONObject(0)?.optString("url", "").orEmpty(),
-            uri = track.optString("uri", ""),
-            durationMs = track.optLong("duration_ms", 0L),
-            saved = saved
-        )
-    }
+    private fun parseTrack(track: JSONObject, saved: Boolean): SpotifyTrackItem =
+        SpotifyPlaybackWire.track(track, saved)
 
     private fun extractSpotifyError(raw: String): String {
         return runCatching {
