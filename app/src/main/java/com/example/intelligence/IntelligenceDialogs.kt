@@ -75,6 +75,39 @@ private fun AiModelDescriptor.modelProviderLabel(): String =
         else -> provider
     }
 
+private val quickFamilyVersion = Regex("""-(\d+)(?:[.\-](\d+))?""")
+private val specialistModelId = Regex(
+    """(?:^|[-:/])(image|images|audio|video|realtime|speech|tts|stt|transcribe|embedding|embeddings|rerank|moderation|codex|deep-research)(?:[-:/]|$)"""
+)
+
+private fun quickFamilyModels(catalog: List<AiModelDescriptor>): List<AiModelDescriptor> {
+    val chat = catalog.filter { model ->
+        val slug = model.id.lowercase(Locale.ROOT)
+        val modalities = model.modalityLabel.lowercase(Locale.ROOT).split("->")
+        modalities.size == 2 && "text" in modalities[0].split('+', ',').map { it.trim() } &&
+            modalities[1].trim() == "text" && !specialistModelId.containsMatchIn(slug)
+    }
+    val families = listOf<(AiModelDescriptor) -> Boolean>(
+        { it.id.startsWith("openai/gpt-", ignoreCase = true) },
+        { it.id.startsWith("anthropic/claude-", ignoreCase = true) },
+        { it.id.startsWith("google/gemini-", ignoreCase = true) ||
+            (it.provider == "firebase_ai" && it.id.startsWith("gemini-", ignoreCase = true)) }
+    )
+    fun version(slug: String, component: Int) =
+        quickFamilyVersion.find(slug.substringAfter('/'))?.groupValues?.getOrNull(component)?.toIntOrNull() ?: 0
+    return families.mapNotNull { family ->
+        chat.filter(family).sortedWith(
+            compareByDescending<AiModelDescriptor> { it.provider == "openrouter" }
+                .thenBy { ':' in it.id || "-preview" in it.id || "-experimental" in it.id }
+                .thenBy { "-mini" in it.id || "-nano" in it.id || "-lite" in it.id ||
+                    "-haiku" in it.id || "-oss" in it.id || "-pro" in it.id || "-opus" in it.id }
+                .thenByDescending { version(it.id, 1) }
+                .thenByDescending { version(it.id, 2) }
+                .thenBy { it.id }
+        ).firstOrNull()
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ModelCatalogDialog(
@@ -118,15 +151,19 @@ fun ModelCatalogDialog(
     }
     val byId = remember(filtered) { filtered.associateBy { it.id } }
     val pinned = remember(byId, pinnedIds) { pinnedIds.mapNotNull(byId::get) }
-    val recent = remember(byId, recentIds, pinnedIds) {
-        val excluded = pinnedIds.toSet()
+    val shortcuts = remember(filtered, pinnedIds, hasFilters) {
+        if (pinnedIds.isEmpty() && !hasFilters) quickFamilyModels(filtered) else emptyList()
+    }
+    val shortcutIds = remember(shortcuts) { shortcuts.map { it.id }.toSet() }
+    val recent = remember(byId, recentIds, pinnedIds, shortcutIds) {
+        val excluded = pinnedIds.toSet() + shortcutIds
         recentIds.filterNot { it in excluded }.mapNotNull(byId::get)
     }
-    val current = remember(byId, selectedModel.id, pinnedIds, recentIds) {
-        byId[selectedModel.id]?.takeUnless { it.id in pinnedIds || it.id in recentIds }
+    val current = remember(byId, selectedModel.id, pinnedIds, recentIds, shortcutIds) {
+        byId[selectedModel.id]?.takeUnless { it.id in pinnedIds || it.id in recentIds || it.id in shortcutIds }
     }
-    val other = remember(filtered, pinned, recent, current) {
-        val shown = (pinned + recent + listOfNotNull(current)).map { it.id }.toSet()
+    val other = remember(filtered, pinned, shortcuts, recent, current) {
+        val shown = (pinned + shortcuts + recent + listOfNotNull(current)).map { it.id }.toSet()
         filtered.filterNot { it.id in shown }
     }
 
@@ -204,6 +241,12 @@ fun ModelCatalogDialog(
                     item("pinned-header") { ModelSelectorSection("Fijados") }
                     items(pinned, key = { "pin:${it.id}" }) { model ->
                         QuickModelRow(model, model.id == selectedModel.id, true, { select(model) }, { togglePin(model.id) })
+                    }
+                }
+                if (shortcuts.isNotEmpty()) {
+                    item("quick-header") { ModelSelectorSection("Acceso rápido") }
+                    items(shortcuts, key = { "quick:${it.id}" }) { model ->
+                        QuickModelRow(model, model.id == selectedModel.id, false, { select(model) }, { togglePin(model.id) })
                     }
                 }
                 if (recent.isNotEmpty()) {
