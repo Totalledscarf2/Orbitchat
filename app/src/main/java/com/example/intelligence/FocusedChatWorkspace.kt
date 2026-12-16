@@ -155,7 +155,9 @@ fun FocusedChatWorkspace(
     onSend: () -> Unit,
     onStopGeneration: () -> Unit,
     onRegenerateLast: () -> Unit,
+    onBranch: (com.example.core.firebase.IntelligenceMessage, Boolean) -> Unit,
     onRetryLastFailed: () -> Unit,
+    onResume: () -> Unit,
     onPickModel: () -> Unit,
     onNewChat: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -229,6 +231,9 @@ fun FocusedChatWorkspace(
                         modifier = Modifier.weight(1f)
                     )
                     if (uiState.lastFailedPrompt != null) {
+                        if (uiState.failedPartial.isNotBlank()) {
+                            TextButton(onClick = onResume) { Text("Continuar", color = accent) }
+                        }
                         TextButton(onClick = onRetryLastFailed) {
                             Text("Reintentar", color = accent)
                         }
@@ -272,8 +277,13 @@ fun FocusedChatWorkspace(
                     accent = accent,
                     showRegenerate = isLastAssistant,
                     onRegenerate = onRegenerateLast,
-                    onEditPrompt = { onComposerChange(msg.content) }
+                    onEditPrompt = { onBranch(msg, true) }
                 )
+                if (!uiState.isGenerating) {
+                    TextButton(onClick = { onBranch(msg, false) }) {
+                        Text("Crear rama desde aquí", color = accent, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
 
             if (uiState.isGenerating) {

@@ -252,7 +252,8 @@ class OrbitFirestoreRepository private constructor(
         modelName: String,
         provider: String,
         temperature: Double,
-        maxTokens: Long
+        maxTokens: Long,
+        seed: List<IntelligenceMessage> = emptyList()
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
         val col = db.collection("users").document(uid).collection("conversations")
@@ -266,15 +267,29 @@ class OrbitFirestoreRepository private constructor(
                 "provider" to provider,
                 "temperature" to temperature.coerceIn(0.0, 2.0),
                 "maxTokens" to maxTokens.coerceIn(64L, 32768L),
-                "lastMessagePreview" to "",
-                "messageCount" to 0L,
+                "lastMessagePreview" to seed.lastOrNull()?.content.orEmpty().take(280),
+                "messageCount" to seed.size.toLong(),
                 "totalTokensUsed" to 0L,
                 "estimatedCostUsd" to 0.0,
                 "pinned" to false,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            docRef.set(payload).await()
+            require(seed.size <= 499) { "La rama supera los 499 mensajes que se pueden copiar en una operación." }
+            db.runBatch { batch ->
+                batch.set(docRef, payload)
+                // Equal server timestamps sort by document ID. Preserve the original order.
+                seed.forEachIndexed { i, m ->
+                    val ref = docRef.collection("messages").document("branch_" + i.toString().padStart(6, '0'))
+                    batch.set(ref, mapOf(
+                        "userId" to uid, "role" to m.role, "content" to m.content,
+                        "modelId" to m.modelId, "searchMode" to m.searchMode,
+                        "searchTokensSpent" to m.searchTokensSpent, "sourcesJson" to m.sourcesJson,
+                        "hasAttachment" to m.hasAttachment, "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ))
+                }
+            }.await()
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -296,8 +311,10 @@ class OrbitFirestoreRepository private constructor(
         sourcesJson: String,
         hasAttachment: Boolean,
         tokensDelta: Long,
-        costDeltaUsd: Double
+        costDeltaUsd: Double,
+        replaceAssistantId: String? = null
     ): Result<Unit> {
+        require(replaceAssistantId == null || role == "assistant")
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
         val convRef = db.collection("users").document(uid).collection("conversations").document(conversationId)
         val msgRef = convRef.collection("messages").document()
@@ -318,6 +335,10 @@ class OrbitFirestoreRepository private constructor(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+                // Message updates are forbidden by existing rules. Create and delete atomically instead.
+                if (replaceAssistantId != null) {
+                    batch.delete(convRef.collection("messages").document(replaceAssistantId))
+                }
                 batch.update(
                     convRef,
                     mapOf(
@@ -325,7 +346,7 @@ class OrbitFirestoreRepository private constructor(
                         "modelName" to modelName.take(120),
                         "provider" to provider,
                         "lastMessagePreview" to content.replace('\n', ' ').take(280),
-                        "messageCount" to FieldValue.increment(1L),
+                        "messageCount" to FieldValue.increment(if (replaceAssistantId == null) 1L else 0L),
                         "totalTokensUsed" to FieldValue.increment(tokensDelta.coerceAtLeast(0L)),
                         "estimatedCostUsd" to FieldValue.increment(costDeltaUsd.coerceAtLeast(0.0)),
                         "updatedAt" to FieldValue.serverTimestamp()

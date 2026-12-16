@@ -77,8 +77,9 @@ class OpenRouterClient(
                 val arch = obj.optJSONObject("architecture")
                 val modality = arch?.optString("modality", "text->text") ?: "text->text"
                 val inputModalities = arch?.optJSONArray("input_modalities")
-                var hasVision = modality.contains("image", ignoreCase = true)
-                var hasFiles = modality.contains("file", ignoreCase = true)
+                val inputType = modality.substringBefore("->")
+                var hasVision = inputModalities == null && inputType.contains("image", ignoreCase = true)
+                var hasFiles = inputModalities == null && inputType.contains("file", ignoreCase = true)
                 if (inputModalities != null) {
                     for (m in 0 until inputModalities.length()) {
                         val mod = inputModalities.optString(m, "")
@@ -147,7 +148,8 @@ class OpenRouterClient(
         allowAutonomousTavilyTool: Boolean,
         canAffordSearchTokens: (Int) -> Boolean,
         onToolStatus: (String) -> Unit,
-        systemPrompt: String? = null
+        systemPrompt: String? = null,
+        onPartialText: ((String) -> Unit)? = null
     ): OpenRouterChatResult = withContext(Dispatchers.IO) {
         val apiKey = SecretsConfig.openRouterApiKey
         if (apiKey.isBlank()) {
@@ -173,7 +175,7 @@ class OpenRouterClient(
                 put("content", resolvedSystemPrompt)
             }
         )
-        history.takeLast(14).forEach { (role, text) ->
+        history.forEach { (role, text) ->
             messages.put(JSONObject().apply {
                 put("role", if (role == "assistant") "assistant" else "user")
                 put("content", text)
@@ -235,20 +237,31 @@ class OpenRouterClient(
             messages = messages,
             temperature = temperature,
             maxTokens = maxTokens,
-            includeTavilyTool = includeTool
+            includeTavilyTool = includeTool,
+            // Preserve the original tool-call message and provider reasoning details verbatim.
+            onPartialText = if (includeTool) null else onPartialText
         )
 
         var totalPromptTok = firstResponse.promptTokens
         var totalCompTok = firstResponse.completionTokens
+        var costUsd = firstResponse.reportedCostUsd ?: estimateCost(firstResponse, model)
         var searchResult: TavilyExecutionResult? = null
 
-        val assistantMessage = firstResponse.messageObj
+        val assistantMessage = firstResponse.message
         val toolCalls = assistantMessage?.optJSONArray("tool_calls")
 
         val finalContent = if (toolCalls != null && toolCalls.length() > 0 && includeTool) {
+            if (toolCalls.length() != 1) {
+                throw OpenRouterRequestException("El proveedor devolvió varias búsquedas a la vez. Reintenta sin búsqueda autónoma.")
+            }
             val firstCall = toolCalls.optJSONObject(0)
-            val callId = firstCall?.optString("id", "call_1") ?: "call_1"
-            val fn = firstCall?.optJSONObject("function")
+                ?: throw OpenRouterRequestException("OpenRouter devolvió una llamada de búsqueda inválida.")
+            val callId = firstCall.optString("id").takeIf { it.isNotBlank() }
+                ?: throw OpenRouterRequestException("La búsqueda solicitada no tiene un identificador válido.")
+            val fn = firstCall.optJSONObject("function")
+            if (fn?.optString("name") != "tavily_search") {
+                throw OpenRouterRequestException("El modelo solicitó una herramienta que Orbitchat no admite.")
+            }
             val argsStr = fn?.optString("arguments", "{}") ?: "{}"
             val argsJson = runCatching { JSONObject(argsStr) }.getOrElse { JSONObject() }
             val searchQuery = argsJson.optString("query", userPrompt).ifBlank { userPrompt }
@@ -279,20 +292,24 @@ class OpenRouterClient(
                 messages = messages,
                 temperature = temperature,
                 maxTokens = maxTokens,
-                includeTavilyTool = false
+                includeTavilyTool = false,
+                onPartialText = onPartialText
             )
             totalPromptTok += secondResponse.promptTokens
             totalCompTok += secondResponse.completionTokens
+            costUsd += secondResponse.reportedCostUsd ?: estimateCost(secondResponse, model)
             secondResponse.content
         } else {
+            if (includeTool && firstResponse.content.isNotBlank()) onPartialText?.invoke(firstResponse.content)
             firstResponse.content
         }
 
-        val costUsd = (totalPromptTok / 1_000_000.0) * model.promptPricePerMillion +
-            (totalCompTok / 1_000_000.0) * model.completionPricePerMillion
+        if (finalContent.isBlank()) {
+            throw OpenRouterRequestException("OpenRouter no devolvió texto. Puedes reintentar o cambiar de modelo.")
+        }
 
         OpenRouterChatResult(
-            content = finalContent.ifBlank { "El modelo no generó texto." },
+            content = finalContent,
             promptTokens = totalPromptTok,
             completionTokens = totalCompTok,
             totalTokens = totalPromptTok + totalCompTok,
@@ -301,27 +318,27 @@ class OpenRouterClient(
         )
     }
 
-    private data class RawCompletion(
-        val content: String,
-        val messageObj: JSONObject?,
-        val promptTokens: Int,
-        val completionTokens: Int
-    )
+    private fun estimateCost(response: OpenRouterCompletion, model: AiModelDescriptor): Double =
+        (response.promptTokens / 1_000_000.0) * model.promptPricePerMillion +
+            (response.completionTokens / 1_000_000.0) * model.completionPricePerMillion
 
-    private fun executeCompletionCall(
+    private suspend fun executeCompletionCall(
         apiKey: String,
         modelId: String,
         messages: JSONArray,
         temperature: Double,
         maxTokens: Int,
-        includeTavilyTool: Boolean
-    ): RawCompletion {
+        includeTavilyTool: Boolean,
+        onPartialText: ((String) -> Unit)?
+    ): OpenRouterCompletion {
         val payload = JSONObject().apply {
             put("model", modelId)
             put("messages", messages)
             put("temperature", temperature)
             put("max_tokens", maxTokens)
+            if (onPartialText != null) put("stream", true)
             if (includeTavilyTool) {
+                put("parallel_tool_calls", false)
                 put(
                     "tools",
                     JSONArray().put(
@@ -365,19 +382,23 @@ class OpenRouterClient(
             .post(payload.toRequestBody(jsonMedia))
             .build()
 
-        httpClient.newCall(request).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
+        return httpClient.awaitOpenRouterResponse(request) { response, isActive ->
+            val body = response.body ?: throw OpenRouterRequestException("OpenRouter devolvió una respuesta sin cuerpo.")
             if (!response.isSuccessful) {
-                throw IllegalStateException("OpenRouter error HTTP ${response.code}: ${raw.take(260)}")
+                throw OpenRouterWire.httpFailure(response.code, body.string(), response.header("Retry-After"))
             }
-            val json = JSONObject(raw)
-            val usage = json.optJSONObject("usage")
-            val promptTok = usage?.optInt("prompt_tokens", 0) ?: 0
-            val compTok = usage?.optInt("completion_tokens", 0) ?: 0
-            val choices = json.optJSONArray("choices")
-            val msgObj = choices?.optJSONObject(0)?.optJSONObject("message")
-            val content = msgObj?.optString("content", "")?.takeIf { it != "null" } ?: ""
-            return RawCompletion(content, msgObj, promptTok, compTok)
+            val eventStream = response.header("Content-Type")?.contains("text/event-stream", ignoreCase = true) == true
+            if (onPartialText != null && eventStream) {
+                val source = body.source()
+                OpenRouterWire.parseStream(
+                    readLine = { source.readUtf8Line() },
+                    onPartial = { text -> if (isActive()) onPartialText(text) }
+                )
+            } else {
+                OpenRouterWire.parseJson(body.string()).also { result ->
+                    if (isActive() && result.content.isNotEmpty()) onPartialText?.invoke(result.content)
+                }
+            }
         }
     }
 

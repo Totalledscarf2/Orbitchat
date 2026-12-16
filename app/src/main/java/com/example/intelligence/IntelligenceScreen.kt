@@ -129,6 +129,45 @@ fun IntelligenceScreen(
     var smartMemoryInitialTab by remember { mutableIntStateOf(0) }
     var composerText by rememberSaveable { mutableStateOf("") }
 
+    var branchTarget by remember(uiState.activeConversationId) {
+        mutableStateOf<com.example.core.firebase.IntelligenceMessage?>(null)
+    }
+    var edited by remember { mutableStateOf<String?>(null) }
+    val openBranch: (com.example.core.firebase.IntelligenceMessage, Boolean) -> Unit = { msg, edit ->
+        if (!uiState.isGenerating) {
+            edited = if (edit && msg.role == "user") msg.content else null
+            branchTarget = msg
+        }
+    }
+    branchTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { branchTarget = null },
+            title = { Text(if (edited == null) "Crear rama" else "Editar en una rama nueva") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("El chat original se conserva. Se copia el historial de texto hasta este punto.")
+                    if (target.hasAttachment) Text("Los archivos no se copian. Vuelve a adjuntarlos si los necesitas.")
+                    if (edited != null) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = edited.orEmpty(), onValueChange = { edited = it },
+                            label = { Text("Mensaje") }, maxLines = 8
+                        )
+                    } else Text(target.content, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !uiState.isGenerating && (edited == null || !edited.isNullOrBlank()),
+                    onClick = {
+                        viewModel.branchAt(target, edited)
+                        branchTarget = null
+                    }
+                ) { Text(if (edited == null) "Crear rama" else "Enviar edición") }
+            },
+            dismissButton = { TextButton(onClick = { branchTarget = null }) { Text("Cancelar") } }
+        )
+    }
+
     BackHandler(enabled = activeMode != IntelligenceMode.FOCUSED_CHAT) {
         activeTab = 0
         activeMode = IntelligenceMode.FOCUSED_CHAT
@@ -200,7 +239,9 @@ fun IntelligenceScreen(
                 },
                 onStopGeneration = { viewModel.stopGeneration() },
                 onRegenerateLast = { viewModel.regenerateLastResponse() },
+                onBranch = openBranch,
                 onRetryLastFailed = { viewModel.retryLastFailedMessage() },
+                onResume = { viewModel.resumeResponse() },
                 onPickModel = { showModelCatalogSheet = true },
                 onNewChat = { viewModel.startNewConversation() },
                 onOpenHistory = { showFocusedHistoryDialog = true },
@@ -395,6 +436,9 @@ fun IntelligenceScreen(
                 ) {
                     Text(err, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
                     if (uiState.lastFailedPrompt != null) {
+                        if (uiState.failedPartial.isNotBlank()) {
+                            TextButton(onClick = { viewModel.resumeResponse() }) { Text("Continuar", color = accent) }
+                        }
                         TextButton(onClick = { viewModel.retryLastFailedMessage() }) {
                             Text("Reintentar", color = accent)
                         }
@@ -430,6 +474,7 @@ fun IntelligenceScreen(
                     },
                     onStopGeneration = { viewModel.stopGeneration() },
                     onRegenerateLast = { viewModel.regenerateLastResponse() },
+                onBranch = openBranch,
                     detectCommandPreview = viewModel::detectCommandPreview,
                     accent = accent,
                     modifier = Modifier.weight(1f)
@@ -554,6 +599,7 @@ private fun ChatWorkspace(
     onSend: () -> Unit,
     onStopGeneration: () -> Unit,
     onRegenerateLast: () -> Unit,
+    onBranch: (com.example.core.firebase.IntelligenceMessage, Boolean) -> Unit,
     detectCommandPreview: (String) -> Pair<TavilySearchMode?, String>,
     accent: androidx.compose.ui.graphics.Color,
     modifier: Modifier = Modifier
@@ -662,7 +708,7 @@ private fun ChatWorkspace(
                                 isUser = isUser,
                                 showRegenerate = showRegenerate,
                                 onRegenerate = onRegenerateLast,
-                                onEditPrompt = { onComposerChange(msg.content) }
+                                onEditPrompt = { onBranch(msg, true) }
                             )
                         }
                     }
@@ -702,7 +748,7 @@ private fun ChatWorkspace(
                                 isUser = isUser,
                                 showRegenerate = showRegenerate,
                                 onRegenerate = onRegenerateLast,
-                                onEditPrompt = { onComposerChange(msg.content) }
+                                onEditPrompt = { onBranch(msg, true) }
                             )
                             Spacer(Modifier.height(8.dp))
                             Box(Modifier.fillMaxWidth().height(1.dp).background(c.border.copy(alpha = 0.4f)))
@@ -762,9 +808,14 @@ private fun ChatWorkspace(
                                 isUser = isUser,
                                 showRegenerate = showRegenerate,
                                 onRegenerate = onRegenerateLast,
-                                onEditPrompt = { onComposerChange(msg.content) }
+                                onEditPrompt = { onBranch(msg, true) }
                             )
                         }
+                    }
+                }
+                if (!uiState.isGenerating) {
+                    TextButton(onClick = { onBranch(msg, false) }) {
+                        Text("Crear rama desde aquí", color = accent, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
