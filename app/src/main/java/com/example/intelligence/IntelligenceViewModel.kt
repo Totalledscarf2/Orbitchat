@@ -514,7 +514,10 @@ class IntelligenceViewModel(
         val cached = recentTurn ?: return
         if (state.failedPartial.isBlank() || cached.conversationId != state.activeConversationId ||
             state.lastFailedPrompt != cached.prompt) return
-        if (activeMessages.value.lastOrNull { it.role == "user" }?.content != cached.displayText) return
+        if (activeMessages.value.lastOrNull { it.role == "user" }?.content != cached.displayText) {
+            _uiState.update { it.copy(errorMessage = "Espera a que se sincronice el mensaje para continuar.") }
+            return
+        }
         regenerateLastResponse(state.failedPartial)
     }
 
@@ -567,7 +570,7 @@ class IntelligenceViewModel(
             _uiState.update {
                 it.copy(
                     isGenerating = true,
-                    streamingText = "",
+                    streamingText = prefix,
                     errorMessage = null,
                     lastFailedPrompt = null,
                     pipelineStatus = "Regenerando respuesta con ${model.name}..."
@@ -998,7 +1001,7 @@ class IntelligenceViewModel(
             }
 
             val enrichedPrompt = if (prefix.isNotEmpty()) {
-                trimmedUserPrompt + "\n\nTu respuesta se interrumpió. Continúa exactamente desde el final del fragmento, sin repetirlo ni añadir introducción:\n" + prefix
+                continuationPrompt(trimmedUserPrompt, prefix)
             } else if (tavilyExec != null) {
                 buildTavilyGroundedPrompt(cleanQuery, tavilyExec)
             } else {

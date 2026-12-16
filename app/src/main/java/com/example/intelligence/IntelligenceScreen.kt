@@ -814,12 +814,25 @@ private fun ChatWorkspace(
                     }
                 }
                 if (!uiState.isGenerating) {
+                    if (index == messages.lastIndex && msg.role == "user" && uiState.lastFailedPrompt == null) {
+                        TextButton(onClick = onRegenerateLast) { Text("Generar respuesta", color = accent) }
+                    }
                     TextButton(onClick = { onBranch(msg, false) }) {
                         Text("Crear rama desde aquí", color = accent, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
 
+            if (!uiState.isGenerating && uiState.lastFailedPrompt != null && uiState.failedPartial.isNotBlank()) {
+                item(key = "interrupted_response") {
+                    Column {
+                        Text("Respuesta interrumpida", color = accent, style = MaterialTheme.typography.labelMedium)
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(uiState.failedPartial, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                }
+            }
             if (uiState.isGenerating) {
                 item {
                     OrbitPanel(accentColor = accent, contentPadding = PaddingValues(14.dp)) {

@@ -238,8 +238,7 @@ class OpenRouterClient(
             temperature = temperature,
             maxTokens = maxTokens,
             includeTavilyTool = includeTool,
-            // Preserve the original tool-call message and provider reasoning details verbatim.
-            onPartialText = if (includeTool) null else onPartialText
+            onPartialText = onPartialText
         )
 
         var totalPromptTok = firstResponse.promptTokens
@@ -300,7 +299,6 @@ class OpenRouterClient(
             costUsd += secondResponse.reportedCostUsd ?: estimateCost(secondResponse, model)
             secondResponse.content
         } else {
-            if (includeTool && firstResponse.content.isNotBlank()) onPartialText?.invoke(firstResponse.content)
             firstResponse.content
         }
 

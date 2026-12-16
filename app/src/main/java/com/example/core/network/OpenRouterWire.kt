@@ -7,6 +7,7 @@ import okhttp3.Callback
 import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONObject
+import org.json.JSONArray
 
 internal data class OpenRouterCompletion(
     val content: String,
@@ -69,6 +70,36 @@ internal object OpenRouterWire {
         val event = StringBuilder()
         var usage: JSONObject? = null
         var sawFinish = false
+        val calls = sortedMapOf<Int, JSONObject>()
+        val details = sortedMapOf<Int, JSONObject>()
+
+        fun merge(target: JSONObject, chunk: JSONObject) {
+            val keys = chunk.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (chunk.isNull(key) || key == "index") continue
+                val value = chunk.get(key)
+                when {
+                    value is JSONObject -> {
+                        val nested = target.optJSONObject(key) ?: JSONObject()
+                        merge(nested, value)
+                        target.put(key, nested)
+                    }
+                    value is String && key in setOf("arguments", "text", "data", "summary", "signature") ->
+                        target.put(key, target.text(key) + value)
+                    else -> target.put(key, value)
+                }
+            }
+        }
+
+        fun collectParts(array: JSONArray?, parts: MutableMap<Int, JSONObject>) {
+            if (array == null) return
+            for (i in 0 until array.length()) {
+                val chunk = array.getJSONObject(i)
+                val index = chunk.optInt("index", i)
+                merge(parts.getOrPut(index) { JSONObject() }, chunk)
+            }
+        }
         var done = false
 
         fun dispatch() {
@@ -85,7 +116,10 @@ internal object OpenRouterWire {
             failOnProviderError(root, choice)
             root.optJSONObject("usage")?.let { usage = it }
             if (!choice?.text("finish_reason").isNullOrBlank()) sawFinish = true
-            val delta = choice?.optJSONObject("delta")?.text("content").orEmpty()
+            val fragment = choice?.optJSONObject("delta")
+            collectParts(fragment?.optJSONArray("tool_calls"), calls)
+            collectParts(fragment?.optJSONArray("reasoning_details"), details)
+            val delta = fragment?.text("content").orEmpty()
             if (delta.isNotEmpty()) {
                 content.append(delta)
                 onPartial(content.toString())
@@ -107,7 +141,12 @@ internal object OpenRouterWire {
         if (!done && !sawFinish) throw OpenRouterRequestException("Se interrumpió la respuesta de OpenRouter. Puedes reintentar.")
         val accounting = usage
         return OpenRouterCompletion(
-            content.toString(), null,
+            content.toString(), if (calls.isEmpty()) null else JSONObject().apply {
+                put("role", "assistant")
+                put("content", if (content.isEmpty()) JSONObject.NULL else content.toString())
+                put("tool_calls", JSONArray(calls.values.toList()))
+                if (details.isNotEmpty()) put("reasoning_details", JSONArray(details.map { (i, obj) -> obj.put("index", i) }))
+            },
             accounting?.optInt("prompt_tokens", 0) ?: 0,
             accounting?.optInt("completion_tokens", 0) ?: 0,
             pricedUsage(accounting)
