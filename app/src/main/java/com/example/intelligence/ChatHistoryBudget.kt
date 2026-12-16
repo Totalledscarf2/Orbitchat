@@ -20,3 +20,6 @@ internal fun budgetHistory(
     while (start < history.size && history[start].first != "user") start++
     return history.subList(start, history.size)
 }
+
+internal fun continuationPrompt(prompt: String, prefix: String): String =
+    prompt + "\n\nTu respuesta se interrumpió. Continúa exactamente desde el final del fragmento, sin repetirlo ni añadir introducción:\n" + prefix

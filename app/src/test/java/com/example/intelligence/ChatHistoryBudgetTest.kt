@@ -4,6 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ChatHistoryBudgetTest {
+    @Test fun keepsQuestionAndExactInterruptedText() {
+        val fragment = "Hola\n\n  código "
+        val prompt = continuationPrompt("Pregunta", fragment)
+        assertEquals("Pregunta", prompt.substringBefore("\n"))
+        assertEquals(fragment, prompt.takeLast(fragment.length))
+    }
+
     private val messages = List(40) { (if (it % 2 == 0) "user" else "assistant") to "turn $it" }
 
     @Test fun preservesMoreThanFourteen() {

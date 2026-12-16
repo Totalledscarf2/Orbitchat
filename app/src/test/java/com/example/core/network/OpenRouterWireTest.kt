@@ -27,6 +27,22 @@ class OpenRouterWireTest {
         text.trimIndent().reader().buffered().use { reader -> OpenRouterWire.parseStream(reader::readLine, onPartial) }
 
     @Test
+    fun stitchesToolArgumentsAndKeepsReasoningDetails() {
+        val response = stream("""
+            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"abc","type":"function","function":{"name":"tavily_search","arguments":"{\"query\":"}}],"reasoning_details":[{"index":0,"type":"reasoning.text","text":"a"}]}}]}
+
+            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Orbit\"}"}}],"reasoning_details":[{"index":0,"text":"b"}]},"finish_reason":"tool_calls"}]}
+
+            data: [DONE]
+        """)
+        val message = requireNotNull(response.message)
+        val call = message.getJSONArray("tool_calls").getJSONObject(0)
+        assertEquals("abc", call.getString("id"))
+        assertEquals("{\"query\":\"Orbit\"}", call.getJSONObject("function").getString("arguments"))
+        assertEquals("ab", message.getJSONArray("reasoning_details").getJSONObject(0).getString("text"))
+    }
+
+    @Test
     fun publishesCumulativeTextAndParsesFinalUsage() {
         val partials = mutableListOf<String>()
         val result = stream("""
