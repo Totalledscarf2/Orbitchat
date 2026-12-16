@@ -337,42 +337,93 @@ class AtelierViewModel(
         _uiState.update { it.copy(errorMessage = null, statusMessage = null) }
     }
 
+    private data class TavilyAestheticLookup(
+        val sources: List<TavilySource>,
+        val webContext: String,
+        val fallbackNotice: String? = null
+    )
+
+    private suspend fun fetchTavilyAestheticContext(
+        topic: String,
+        mode: TavilySearchMode
+    ): TavilyAestheticLookup {
+        if (!SecretsConfig.isTavilyConfigured) {
+            return TavilyAestheticLookup(
+                sources = emptyList(),
+                webContext = "",
+                fallbackNotice = "Tavily no configurado en Llaves: generado solo con conocimiento del modelo."
+            )
+        }
+        val uid = currentUserId?.takeIf { it.isNotBlank() }
+        if (uid != null) {
+            val remaining = profile.value?.searchTokensRemaining ?: 60L
+            if (remaining < mode.baseCostTokens.toLong()) {
+                return TavilyAestheticLookup(
+                    sources = emptyList(),
+                    webContext = "",
+                    fallbackNotice = "Tokens Tavily insuficientes ($remaining disponibles): generado sin búsqueda web."
+                )
+            }
+        }
+        val query = "$topic aesthetic Aesthetics Wiki visual design color palette typography materials textures UI"
+        val tavilyRes = container.tavilyClient.search(query, mode)
+        if (uid != null) {
+            runCatching {
+                container.firestoreRepo.recordTavilySearchCharge(
+                    query = "Atelier research: $topic",
+                    mode = mode.firestoreMode,
+                    tokensToDeduct = tavilyRes.actualTokensConsumed.toLong(),
+                    resultCount = tavilyRes.sources.size.toLong(),
+                    succeeded = true
+                )
+            }
+        }
+        val contextText = buildString {
+            if (tavilyRes.answerSummary.isNotBlank()) {
+                appendLine("Resumen Tavily:")
+                appendLine(tavilyRes.answerSummary)
+                appendLine()
+            }
+            tavilyRes.sources.take(7).forEach { s ->
+                appendLine("Fuente: ${s.title} (${s.url})")
+                val detail = s.extractedContent.ifBlank { s.snippet }
+                if (detail.isNotBlank()) appendLine(detail.take(900))
+                appendLine()
+            }
+        }.trim()
+        return TavilyAestheticLookup(
+            sources = tavilyRes.sources,
+            webContext = contextText
+        )
+    }
+
     fun researchAesthetic(topic: String, useWebTavily: Boolean) {
         val clean = topic.trim()
         if (clean.isBlank()) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isResearching = true, errorMessage = null, statusMessage = null) }
-            try {
-                var sources: List<TavilySource> = emptyList()
-                var webContext = ""
-                var fallbackNotice: String? = null
-                if (useWebTavily) {
-                    val remaining = profile.value?.searchTokensRemaining ?: 0L
-                    if (!currentUserId.isNullOrBlank() && SecretsConfig.isTavilyConfigured && remaining >= 3L) {
-                        val tavilyRes = container.tavilyClient.search(
-                            "$clean aesthetic Aesthetics Wiki history visual elements typography interfaces",
-                            TavilySearchMode.EXHAUSTIVO
-                        )
-                        container.firestoreRepo.recordTavilySearchCharge(
-                            query = "Atelier research: $clean",
-                            mode = TavilySearchMode.EXHAUSTIVO.firestoreMode,
-                            tokensToDeduct = tavilyRes.actualTokensConsumed.toLong(),
-                            resultCount = tavilyRes.sources.size.toLong(),
-                            succeeded = true
-                        ).getOrThrow()
-                        sources = tavilyRes.sources
-                        webContext = tavilyRes.sources.joinToString("\n\n") { s ->
-                            "Fuente: ${s.title} (${s.url})\n${s.snippet}"
-                        }
+            _uiState.update {
+                it.copy(
+                    isResearching = true,
+                    errorMessage = null,
+                    statusMessage = if (useWebTavily && SecretsConfig.isTavilyConfigured) {
+                        "Buscando '$clean' en la web con Tavily..."
                     } else {
-                        fallbackNotice = if (currentUserId.isNullOrBlank()) {
-                            "Modo invitado: dossier investigado directamente con IA integrada (sin tokens web Tavily)."
-                        } else if (!SecretsConfig.isTavilyConfigured) {
-                            "Tavily no configurado: dossier generado con IA integrada."
-                        } else {
-                            "Tokens Tavily insuficientes: dossier generado con IA integrada."
-                        }
+                        "Investigando '$clean' con IA..."
                     }
+                )
+            }
+            try {
+                val lookup = if (useWebTavily) {
+                    runCatching { fetchTavilyAestheticContext(clean, TavilySearchMode.EXHAUSTIVO) }
+                        .getOrElse { err ->
+                            TavilyAestheticLookup(
+                                emptyList(),
+                                "",
+                                "Tavily falló (${err.localizedMessage?.take(80) ?: "red"}); investigado con IA."
+                            )
+                        }
+                } else {
+                    TavilyAestheticLookup(emptyList(), "", null)
                 }
 
                 val schema = Schema.obj(
@@ -388,14 +439,22 @@ class AtelierViewModel(
                 )
                 val prompt = buildString {
                     appendLine("Investiga a profundidad la estética digital/visual: \"$clean\".")
-                    if (webContext.isNotBlank()) {
-                        appendLine("Fuentes recuperadas (Aesthetics Wiki / web):")
-                        appendLine(webContext)
+                    if (lookup.webContext.isNotBlank()) {
+                        appendLine("Fuentes reales recuperadas por Tavily (Aesthetics Wiki / web):")
+                        appendLine(lookup.webContext)
                     }
                     if (_uiState.value.referenceImages.isNotEmpty()) {
                         appendLine("El usuario adjuntó imágenes de referencia visual; analiza su composición, materiales, colores, tipografía, iluminación y jerarquía.")
                     }
-                    appendLine("Distingue claramente entre información histórica documentada ('documentedOrigins') e interpretación creativa para una app móvil ('aiCreativeInterpretation'). Responde en español.")
+                    appendLine("Distingue claramente entre información histórica documentada ('documentedOrigins') e interpretación creativa para una app móvil ('aiCreativeInterpretation').")
+                    appendLine("Devuelve un objeto JSON en español con exactamente las claves:")
+                    appendLine("- \"era\" (string)")
+                    appendLine("- \"documentedOrigins\" (string)")
+                    appendLine("- \"visualCharacteristics\" (string con colores hex clave, tipografía y motivos gráficos)")
+                    appendLine("- \"designPhilosophy\" (string)")
+                    appendLine("- \"materials\" (array de strings)")
+                    appendLine("- \"variations\" (array de strings)")
+                    appendLine("- \"aiCreativeInterpretation\" (string)")
                 }
 
                 val jsonStr = container.geminiAi.generateStructuredJson(
@@ -416,13 +475,17 @@ class AtelierViewModel(
                     materials = obj.optJSONArray("materials").toList(),
                     variations = obj.optJSONArray("variations").toList(),
                     aiCreativeInterpretation = obj.optString("aiCreativeInterpretation", ""),
-                    sources = sources
+                    sources = lookup.sources
                 )
                 _uiState.update {
                     it.copy(
                         isResearching = false,
                         researchDossier = dossier,
-                        statusMessage = fallbackNotice ?: "Dossier de '$clean' listo."
+                        statusMessage = lookup.fallbackNotice ?: if (lookup.sources.isNotEmpty()) {
+                            "Dossier de '$clean' listo (${lookup.sources.size} fuentes Tavily)."
+                        } else {
+                            "Dossier de '$clean' listo."
+                        }
                     )
                 }
             } catch (e: CancellationException) {
@@ -437,7 +500,7 @@ class AtelierViewModel(
                     visualCharacteristics = "Paleta principal ${fallbackPkg.colors.primaryHex}, tratamiento ${fallbackPkg.surfaceTreatment.label} y tipografía ${fallbackPkg.typography.displayFont.label}.",
                     designPhilosophy = fallbackPkg.visualPhilosophy,
                     materials = fallbackPkg.materials,
-                    variations = listOf("${clean} Luminoso", "${clean} Oscuro / Neón"),
+                    variations = listOf("$clean Luminoso", "$clean Oscuro / Neón"),
                     aiCreativeInterpretation = "Propuesta lista para materializar en el Estudio 10D y ajustar en vivo.",
                     sources = emptyList()
                 )
@@ -445,7 +508,7 @@ class AtelierViewModel(
                     it.copy(
                         isResearching = false,
                         researchDossier = localDossier,
-                        statusMessage = "Dossier generado en modo local por conectividad limitada."
+                        errorMessage = e.localizedMessage ?: "No se pudo consultar la IA en la nube; se generó un dossier local."
                     )
                 }
             }
@@ -462,7 +525,8 @@ class AtelierViewModel(
         blendBaseAestheticA: AestheticPackage?,
         blendBaseAestheticB: AestheticPackage?,
         generateConceptArt: Boolean,
-        enforceCoherence: Boolean = true
+        enforceCoherence: Boolean = true,
+        useWebTavily: Boolean = SecretsConfig.isTavilyConfigured
     ) {
         val clean = description.trim()
         if (clean.isBlank() && _uiState.value.referenceImages.isEmpty()) return
@@ -472,12 +536,63 @@ class AtelierViewModel(
                 it.copy(
                     isSynthesizing = true,
                     errorMessage = null,
-                    statusMessage = "Sintetizando transformación estética en 10 dimensiones...",
+                    statusMessage = if (useWebTavily && SecretsConfig.isTavilyConfigured && clean.isNotBlank()) {
+                        "Investigando '$clean' en Tavily Web antes de sintetizar..."
+                    } else {
+                        "Sintetizando transformación estética en 10 dimensiones..."
+                    },
                     conceptArtworkBitmap = null
                 )
             }
             val newId = "custom_${System.currentTimeMillis()}"
             var usedLocalFallback = false
+            var synthesisErrorMsg: String? = null
+            var usedSources: List<TavilySource> = emptyList()
+            var tavilyWebContext = ""
+            var tavilyNotice: String? = null
+
+            if (useWebTavily && clean.isNotBlank() && SecretsConfig.isTavilyConfigured) {
+                val existingDossier = _uiState.value.researchDossier
+                if (existingDossier != null &&
+                    existingDossier.sources.isNotEmpty() &&
+                    (existingDossier.topic.equals(clean, ignoreCase = true) || clean.contains(existingDossier.topic, ignoreCase = true))
+                ) {
+                    usedSources = existingDossier.sources
+                    tavilyWebContext = existingDossier.sources.take(5).joinToString("\n\n") { s ->
+                        "Fuente: ${s.title} (${s.url})\n${s.extractedContent.ifBlank { s.snippet }.take(700)}"
+                    }
+                } else {
+                    val lookup = runCatching { fetchTavilyAestheticContext(clean, TavilySearchMode.BUSCA) }
+                        .getOrElse { err ->
+                            TavilyAestheticLookup(
+                                emptyList(),
+                                "",
+                                "Tavily no pudo consultar la web (${err.localizedMessage?.take(70) ?: "red"})."
+                            )
+                        }
+                    usedSources = lookup.sources
+                    tavilyWebContext = lookup.webContext
+                    tavilyNotice = lookup.fallbackNotice
+                    if (usedSources.isNotEmpty()) {
+                        val quickDossier = AestheticResearchDossier(
+                            topic = clean.take(80),
+                            era = "Investigación Tavily",
+                            documentedOrigins = usedSources.firstOrNull()?.snippet.orEmpty(),
+                            visualCharacteristics = tavilyWebContext.take(600),
+                            designPhilosophy = "Fuentes web en vivo consultadas automáticamente al generar.",
+                            materials = emptyList(),
+                            variations = emptyList(),
+                            aiCreativeInterpretation = "",
+                            sources = usedSources
+                        )
+                        _uiState.update { it.copy(researchDossier = quickDossier) }
+                    }
+                }
+            }
+
+            _uiState.update {
+                it.copy(statusMessage = "Sintetizando transformación estética en 10 dimensiones...")
+            }
 
             val rawPkg: AestheticPackage = try {
                 val schema = Schema.obj(
@@ -555,7 +670,7 @@ class AtelierViewModel(
                 )
 
                 val prompt = buildString {
-                    appendLine("Diseña una transformación estética integral en 10 dimensiones (Interfaz, Tipografía, Geometría, Materiales, Iluminación, Iconografía, Fondos, Animaciones, Componentes y Distribución) para la plataforma móvil ORBIT.")
+                    appendLine("Diseña una transformación estética integral y fiel en 10 dimensiones para la app móvil ORBIT.")
                     if (clean.isNotBlank()) appendLine("Instrucción del usuario: \"$clean\"")
                     if (blendBaseAestheticA != null) {
                         appendLine("Base A: ${blendBaseAestheticA.name} (${blendBaseAestheticA.subtitle} · material=${blendBaseAestheticA.surfaceTreatment.name} · fuente=${blendBaseAestheticA.typography.displayFont.name})")
@@ -563,35 +678,66 @@ class AtelierViewModel(
                     if (blendBaseAestheticB != null) {
                         appendLine("Base B para fusionar: ${blendBaseAestheticB.name} (${blendBaseAestheticB.subtitle} · material=${blendBaseAestheticB.surfaceTreatment.name} · fuente=${blendBaseAestheticB.typography.displayFont.name})")
                     }
-                    _uiState.value.researchDossier?.let { d ->
-                        appendLine("Contexto investigado de '${d.topic}': ${d.visualCharacteristics} | ${d.designPhilosophy}")
+                    if (tavilyWebContext.isNotBlank()) {
+                        appendLine("Investigación web real obtenida con Tavily (usa estos colores, materiales, tipografía, referentes e historia reales):")
+                        appendLine(tavilyWebContext)
+                    } else {
+                        _uiState.value.researchDossier?.let { d ->
+                            appendLine("Contexto investigado de '${d.topic}': ${d.visualCharacteristics} | ${d.designPhilosophy}")
+                        }
                     }
                     if (_uiState.value.referenceImages.isNotEmpty()) {
-                        appendLine("Analiza las imágenes adjuntas (colores, materiales, tipografía, iluminación, composición) e intégralas en el sistema visual.")
+                        appendLine("Analiza las imágenes adjuntas (colores exactos, materiales, tipografía, iluminación, composición) e intégralas en el sistema visual.")
                     }
-                    appendLine("Reglas obligatorias:")
-                    appendLine("- No te limites a cambiar colores: elige también frameStyle (AERO_AQUA_GLASS, METRO_VECTOR_POP, KITSCH_DINER_CHROME, GLITTER_Y2K_BLING, LOMO_FILM_STRIP, RETRO_OS_BEVEL, BRUTALIST_INK_BLOCK o CLEAN) y displayScaleMultiplier (0.95..1.35), transparencia (surfaceAlpha 0.45..1.0), espaciados (screenPaddingDp 10..24, itemGapDp 6..20), logoPositionName, navPositionName, musicControlStyle, layouts de pilares, textura, ornamento y movimiento.")
-                    appendLine("- Alto contraste legible WCAG entre backgroundHex/surfaceHex y textPrimaryHex, y entre primaryHex y onPrimaryHex. Todos los colores en formato #RRGGBB.")
-                    appendLine("- cardCornerDp 0..30; borderWidthDp 0.6..3.2; hardShadowOffsetDp 0 (o 2..5 para estilos retro diner / brutalist / pop); pillarColumns 1..4.")
+                    appendLine()
+                    appendLine("Contrato JSON EXACTO obligatorio (incluye TODAS estas claves en un solo objeto JSON):")
+                    appendLine("name (string), subtitle (string), era (string), originSummary (string), visualPhilosophy (string), materials (array string), principles (array string),")
+                    appendLine("backgroundHex, backgroundSecondaryHex, surfaceHex, surfaceElevatedHex, primaryHex, onPrimaryHex, secondaryHex, tertiaryHex, textPrimaryHex, textSecondaryHex, borderHex, glowHex, intelAccentHex, atelierAccentHex, musicAccentHex, singulusAccentHex (todos #RRGGBB con contraste WCAG legible),")
+                    appendLine("surfaceAlpha (0.45..1.0), isDark (boolean),")
+                    appendLine("displayFont / bodyFont / monoFont uno de: ${OrbitFontChoice.entries.joinToString { it.name }},")
+                    appendLine("uppercaseHeaders (boolean), displayWeight (300..900), fontScale (0.85..1.25), displayScaleMultiplier (0.95..1.35), displayLetterSpacingSp (-1.5..3.0),")
+                    appendLine("cardCornerDp (0..30), cutCorners (boolean), hardShadowOffsetDp (0..6), borderWidthDp (0.6..3.2),")
+                    appendLine("frameStyle uno de: ${AestheticFrameStyle.entries.joinToString { it.name }},")
+                    appendLine("surfaceTreatment uno de: ${SurfaceTreatment.entries.joinToString { it.name }},")
+                    appendLine("surfaceTexture uno de: ${SurfaceTextureOverlay.entries.joinToString { it.name }},")
+                    appendLine("textureIntensity (0..1), patternIntensity (0..1), gradientAngleDeg (0..360), gradientIntensity (0..1), glowIntensity (0..1), specularHighlightStrength (0..1), vignetteStrength (0..0.75),")
+                    appendLine("iconStyleName (OUTLINED|FILLED|ROUNDED|SHARP), ornamentStyle uno de: ${AestheticOrnamentStyle.entries.joinToString { it.name }},")
+                    appendLine("motionStyle (${MotionStyle.entries.joinToString { it.name }}), speedMultiplier (0.5..1.6), pressBounceScale (0.88..1.0),")
+                    appendLine("densityMultiplier (0.75..1.3), screenPaddingDp (10..24), itemGapDp (6..20),")
+                    appendLine("homeLayout (${HomeLayoutStyle.entries.joinToString { it.name }}), navChrome (${NavChromeStyle.entries.joinToString { it.name }}), navPositionName (LEFT|RIGHT|TOP|BOTTOM), navWidthDp (54..80), navShowLabels (boolean),")
+                    appendLine("searchBarStyleName (FROSTED_PILL|OUTLINED_BOX|MINIMAL_LINE|SOLID_CARD), logoPositionName (CENTER|LEFT|RIGHT), pillarColumns (1..4),")
+                    appendLine("backgroundPattern (${BackgroundPattern.entries.joinToString { it.name }}),")
+                    appendLine("intelligenceChatLayout (BUBBLES|TERMINAL|EDITORIAL), musicPlayerLayout (COSMIC_CARD|VINYL_ORBIT|STUDIO_DECK|MINIMAL_BAR), musicControlStyle (FILLED_CIRCLE|GLASS_PILL|OUTLINE_SHARP), singulusGalleryLayout (LIST|GRID|SPOTLIGHT), atelierCatalogLayout (CARDS|COMPACT_GRID|MAGAZINE).")
+                    appendLine("IMPORTANTE: Diferencia radicalmente esta estética en paleta, tipografía, frameStyle, textura, bordes y layout según lo investigado.")
                 }
 
                 val jsonStr = container.geminiAi.generateStructuredJson(
                     prompt = prompt,
                     schema = schema,
-                    attachedBitmaps = _uiState.value.referenceImages
+                    attachedBitmaps = _uiState.value.referenceImages,
+                    maxTokens = 8192
                 )
-                parseSynthesizedPackageJson(
+                val parsed = parseSynthesizedPackageJson(
                     jsonStr = jsonStr,
                     newId = newId,
                     cleanPrompt = clean,
                     blendA = blendBaseAestheticA,
                     blendB = blendBaseAestheticB
                 )
+                if (usedSources.isNotEmpty()) {
+                    parsed.copy(
+                        sourceAttribution = "Tavily Web (${usedSources.size} fuentes) + Atelier AI",
+                        relatedAesthetics = (parsed.relatedAesthetics + usedSources.take(3).map { it.title.take(40) }).distinct()
+                    )
+                } else {
+                    parsed
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w("AtelierVM", "AI synthesis failed, using guaranteed deterministic local synthesizer", e)
                 usedLocalFallback = true
+                synthesisErrorMsg = e.localizedMessage
                 buildDeterministicFallbackPackage(clean, blendBaseAestheticA, blendBaseAestheticB, newId)
             }
 
@@ -621,12 +767,15 @@ class AtelierViewModel(
                     previewPackage = pkg,
                     undoStack = nextUndo,
                     conceptArtworkBitmap = art,
-                    statusMessage = if (usedLocalFallback) {
-                        "Síntesis local garantizada aplicada para '${pkg.name}' (IA en la nube no disponible en este momento)."
-                    } else if (generateConceptArt && art == null) {
-                        "Estética '${pkg.name}' lista y previsualizada (arte conceptual omitido por timeout/red)."
-                    } else {
-                        "Transformación lista y previsualizada: '${pkg.name}'."
+                    errorMessage = if (usedLocalFallback && !synthesisErrorMsg.isNullOrBlank()) {
+                        "La IA en la nube falló ($synthesisErrorMsg). Se aplicó una síntesis local aproximada."
+                    } else null,
+                    statusMessage = when {
+                        usedLocalFallback -> "Síntesis local aplicada para '${pkg.name}' (revisa tu Gemini API Key o conexión en Llaves)."
+                        generateConceptArt && art == null -> "Estética '${pkg.name}' lista y previsualizada (arte conceptual omitido por red)."
+                        usedSources.isNotEmpty() -> "Estética '${pkg.name}' generada con ${usedSources.size} fuentes de Tavily Web y previsualizada."
+                        tavilyNotice != null -> "Estética '${pkg.name}' generada ($tavilyNotice)."
+                        else -> "Transformación lista y previsualizada: '${pkg.name}'."
                     }
                 )
             }
@@ -762,6 +911,8 @@ class AtelierViewModel(
         id: String = "custom_${System.currentTimeMillis()}"
     ): AestheticPackage {
         val low = prompt.lowercase()
+        val catalog = AestheticCatalog.builtInPackages
+        val hashSeed = kotlin.math.abs(low.hashCode())
         val seedBase = when {
             blendA != null -> blendA
             "4 colour" in low || "four color" in low || "4 color" in low || "funky season" in low || "ipod" in low -> AestheticCatalog.fourColours
@@ -771,11 +922,11 @@ class AtelierViewModel(
             "glitter" in low || "bling" in low || "y2k" in low || "rosa" in low || "sparkle" in low -> AestheticCatalog.glitterGraphics
             "lomo" in low || "film" in low || "analóg" in low || "35mm" in low || "cálid" in low -> AestheticCatalog.lomo
             "vapor" in low || "synth" in low || "cyber" in low || "neón" in low || "neon" in low -> AestheticCatalog.vaporwave
-            else -> AestheticCatalog.frutigerAero
+            else -> catalog[hashSeed % catalog.size]
         }
         val title = prompt.trim().take(36).ifBlank { "${seedBase.name} Remix" }
-        val wantsDark = "oscuro" in low || "dark" in low || "noche" in low || "neón" in low || "neon" in low || "cyber" in low
-        val wantsLight = "blanco" in low || "claro" in low || "papel" in low || "minimal" in low || "luz" in low
+        val wantsDark = "oscuro" in low || "dark" in low || "noche" in low || "neón" in low || "neon" in low || "cyber" in low || "goth" in low
+        val wantsLight = "blanco" in low || "claro" in low || "papel" in low || "minimal" in low || "luz" in low || "solar" in low
 
         val colors = when {
             wantsDark && !seedBase.colors.isDark -> AestheticColorTokens(
@@ -821,6 +972,7 @@ class AtelierViewModel(
             "pixel" in low -> seedBase.typography.copy(displayFont = OrbitFontChoice.SILKSCREEN)
             "terminal" in low || "mono" in low || "código" in low -> seedBase.typography.copy(displayFont = OrbitFontChoice.JETBRAINS_MONO)
             "editorial" in low || "revista" in low -> seedBase.typography.copy(displayFont = OrbitFontChoice.DM_SERIF_DISPLAY)
+            "solar" in low || "natur" in low || "orgánic" in low -> seedBase.typography.copy(displayFont = OrbitFontChoice.FREDOKA)
             else -> seedBase.typography
         }
 
@@ -855,7 +1007,7 @@ class AtelierViewModel(
         val current = _uiState.value.editingPackage
         val prompt = """
             Sistema visual actual '${current.name}':
-            - Superficie=${current.surfaceTreatment.name}, Textura=${current.layout.surfaceTexture.name}, Ornamento=${current.iconography.ornamentStyle.name}
+            - Superficie=${current.surfaceTreatment.name}, Textura=${current.layout.surfaceTexture.name}, Ornamento=${current.iconography.ornamentStyle.name}, Marco=${current.frameStyle.name}
             - Colores: fondo=${current.colors.backgroundHex}, superficie=${current.colors.surfaceHex}, primario=${current.colors.primaryHex}, secundario=${current.colors.secondaryHex}
             - Tipografía: display=${current.typography.displayFont.name}, body=${current.typography.bodyFont.name}, escala=${current.typography.fontScale}
             - Layout: home=${current.homeLayout.name}, nav=${current.layout.navPositionName}/${current.navChrome.name}, chat=${current.layout.intelligenceChatLayout}, music=${current.layout.musicPlayerLayout}
@@ -864,7 +1016,14 @@ class AtelierViewModel(
             Refinamiento solicitado por el usuario: "$instruction"
             Genera la versión refinada aplicando exactamente los cambios pedidos y preservando la identidad del resto.
         """.trimIndent()
-        synthesizeAestheticPackage(prompt, current, null, generateConceptArt = false, enforceCoherence = true)
+        synthesizeAestheticPackage(
+            description = prompt,
+            blendBaseAestheticA = current,
+            blendBaseAestheticB = null,
+            generateConceptArt = false,
+            enforceCoherence = true,
+            useWebTavily = false
+        )
     }
 
     private fun sanitizeHex(raw: String, fallback: String): String {

@@ -245,6 +245,7 @@ class GeminiAiService {
     ): String {
         val userApiKey = SecretsConfig.geminiApiKey
         if (userApiKey.isNotBlank()) {
+            val effectiveMaxTokens = maxTokens.coerceAtLeast(8192)
             val raw = executeUserKeyGenerateText(
                 apiKey = userApiKey,
                 systemPrompt = systemPrompt,
@@ -252,7 +253,7 @@ class GeminiAiService {
                 userMessage = "$prompt\n\nDevuelve exclusivamente un objeto JSON válido sin markdown ni texto adicional.",
                 attachedBitmaps = attachedBitmaps,
                 temperature = 0.55f,
-                maxTokens = maxTokens,
+                maxTokens = effectiveMaxTokens,
                 jsonMode = true
             )
             extractCleanJson(raw)?.let { return it }
@@ -263,7 +264,7 @@ class GeminiAiService {
                 userMessage = "$prompt\n\nResponde ÚNICAMENTE con JSON válido.",
                 attachedBitmaps = attachedBitmaps,
                 temperature = 0.35f,
-                maxTokens = maxTokens,
+                maxTokens = effectiveMaxTokens,
                 jsonMode = true
             )
             return extractCleanJson(retryRaw)
@@ -561,7 +562,12 @@ class GeminiAiService {
                 JSONObject().apply {
                     put("temperature", temperature.toDouble())
                     put("maxOutputTokens", maxTokens)
-                    if (jsonMode) put("responseMimeType", "application/json")
+                    if (jsonMode) {
+                        put("responseMimeType", "application/json")
+                        if (modelName.startsWith("gemini-2.5")) {
+                            put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                        }
+                    }
                 }
             )
         }.toString()

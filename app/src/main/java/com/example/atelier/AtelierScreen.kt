@@ -257,7 +257,8 @@ fun AtelierScreen(
                         description = "Materializa '${dossier.topic}': ${dossier.visualCharacteristics}. ${dossier.aiCreativeInterpretation}",
                         blendBaseAestheticA = null,
                         blendBaseAestheticB = null,
-                        generateConceptArt = true
+                        generateConceptArt = true,
+                        useWebTavily = dossier.sources.isEmpty() && SecretsConfig.isTavilyConfigured
                     )
                     studioModality = StudioModality.HYBRID
                     activeTab = 2
@@ -273,8 +274,15 @@ fun AtelierScreen(
                     imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
                 onRemoveImage = viewModel::removeReferenceImage,
-                onSynthesize = { desc, baseA, baseB, genArt, coherence ->
-                    viewModel.synthesizeAestheticPackage(desc, baseA, baseB, genArt, enforceCoherence = coherence)
+                onSynthesize = { desc, baseA, baseB, genArt, coherence, useTavily ->
+                    viewModel.synthesizeAestheticPackage(
+                        description = desc,
+                        blendBaseAestheticA = baseA,
+                        blendBaseAestheticB = baseB,
+                        generateConceptArt = genArt,
+                        enforceCoherence = coherence,
+                        useWebTavily = useTavily
+                    )
                 },
                 onUpdateEditing = viewModel::updateEditingPackage,
                 onUndo = viewModel::undoLastChange,
@@ -692,9 +700,21 @@ private fun ResearchAestheticsTab(
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = useTavily, onCheckedChange = { useTavily = it })
-                        Text("Buscar en Tavily Web (3 tokens)", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Checkbox(
+                            checked = useTavily && integrationStatus.tavilyConfigured,
+                            onCheckedChange = { useTavily = it },
+                            enabled = integrationStatus.tavilyConfigured
+                        )
+                        Text(
+                            text = if (integrationStatus.tavilyConfigured) {
+                                "Buscar en Tavily Web"
+                            } else {
+                                "Tavily Web (sin clave en Llaves)"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (integrationStatus.tavilyConfigured) c.textPrimary else c.textSecondary
+                        )
                     }
                     TextButton(onClick = onPickImage) {
                         Icon(Icons.Default.AddPhotoAlternate, contentDescription = "Adjuntar referencia", tint = accent)

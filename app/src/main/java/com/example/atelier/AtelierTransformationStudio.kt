@@ -51,8 +51,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.network.SecretsConfig
 import com.example.customization.OrbitColorPickerDialog
 import kotlin.math.roundToInt
 
@@ -82,7 +86,7 @@ fun AtelierTransformationStudio(
     onSelectModality: (StudioModality) -> Unit,
     onPickImage: () -> Unit,
     onRemoveImage: (Int) -> Unit,
-    onSynthesize: (String, AestheticPackage?, AestheticPackage?, Boolean, Boolean) -> Unit,
+    onSynthesize: (String, AestheticPackage?, AestheticPackage?, Boolean, Boolean, Boolean) -> Unit,
     onUpdateEditing: ((AestheticPackage) -> AestheticPackage) -> Unit,
     onUndo: () -> Unit,
     onApplyCoherence: () -> Unit,
@@ -98,6 +102,8 @@ fun AtelierTransformationStudio(
 ) {
     val aes = LocalOrbitAesthetic.current
     val c = aes.colors
+    val uriHandler = LocalUriHandler.current
+    val integrationStatus by SecretsConfig.statusFlow.collectAsStateWithLifecycle()
     var activeDimension by rememberSaveable { mutableIntStateOf(0) }
     var colorPickerTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var prompt by rememberSaveable { mutableStateOf("") }
@@ -106,6 +112,9 @@ fun AtelierTransformationStudio(
     var baseB by remember { mutableStateOf<AestheticPackage?>(null) }
     var genArt by rememberSaveable { mutableStateOf(false) }
     var autoCoherence by rememberSaveable { mutableStateOf(true) }
+    var useWebTavily by rememberSaveable(integrationStatus.tavilyConfigured) {
+        mutableStateOf(integrationStatus.tavilyConfigured)
+    }
 
     val editing = uiState.editingPackage
 
@@ -246,6 +255,34 @@ fun AtelierTransformationStudio(
                         }
                     }
                     Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                "Investigar con Tavily Web",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = c.textPrimary
+                            )
+                            Text(
+                                text = if (integrationStatus.tavilyConfigured) {
+                                    "Busca referencias reales antes de generar los tokens 10D"
+                                } else {
+                                    "Agrega tu Tavily API Key en Llaves para investigar la web"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = useWebTavily && integrationStatus.tavilyConfigured,
+                            onCheckedChange = { useWebTavily = it },
+                            enabled = integrationStatus.tavilyConfigured,
+                            modifier = Modifier.testTag("atelier_studio_tavily_switch")
+                        )
+                    }
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -258,13 +295,56 @@ fun AtelierTransformationStudio(
                         Spacer(Modifier.height(8.dp))
                     }
                     OrbitActionButton(
-                        text = if (uiState.isSynthesizing) "Transformando..." else "Generar Nueva Propuesta",
+                        text = if (uiState.isSynthesizing) "Investigando y sintetizando..." else "Generar Nueva Propuesta",
                         icon = Icons.Default.AutoAwesome,
                         enabled = (prompt.isNotBlank() || uiState.referenceImages.isNotEmpty()) && !uiState.isSynthesizing,
-                        onClick = { onSynthesize(prompt, baseA, baseB, genArt, autoCoherence) },
+                        onClick = { onSynthesize(prompt, baseA, baseB, genArt, autoCoherence, useWebTavily && integrationStatus.tavilyConfigured) },
                         accent = accent,
                         modifier = Modifier.fillMaxWidth().testTag("atelier_create_submit")
                     )
+                }
+            }
+        }
+
+        val tavilySources = uiState.researchDossier?.sources.orEmpty()
+        if (tavilySources.isNotEmpty() || editing.sourceAttribution.contains("Tavily", ignoreCase = true)) {
+            item {
+                OrbitPanel(accentColor = accent, contentPadding = PaddingValues(12.dp)) {
+                    Text(
+                        text = editing.sourceAttribution.ifBlank { "Respaldo Tavily Web" }.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent
+                    )
+                    if (editing.originSummary.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = editing.originSummary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = c.textSecondary,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (tavilySources.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        tavilySources.take(4).forEach { src ->
+                            Text(
+                                text = "• ${src.title}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = c.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (src.url.startsWith("http")) {
+                                            runCatching { uriHandler.openUri(src.url) }
+                                        }
+                                    }
+                                    .padding(vertical = 3.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
