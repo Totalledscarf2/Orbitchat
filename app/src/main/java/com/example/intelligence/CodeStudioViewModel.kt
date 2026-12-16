@@ -1,5 +1,6 @@
 package com.example.intelligence
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -20,7 +21,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -28,7 +28,9 @@ import kotlinx.coroutines.launch
 data class CodeStudioUiState(
     val selectedAppId: String? = null,
     val workspaceTab: Int = 0, // 0=Preview, 1=Code, 2=Versions
-    val selectedModel: AiModelDescriptor = builtInGeminiModels.first(),
+    val selectedModel: AiModelDescriptor? = null,
+    val isRefreshingCatalog: Boolean = false,
+    val catalogMessage: String? = null,
     val inheritActiveAesthetic: Boolean = true,
     val isGenerating: Boolean = false,
     val streamingRawOutput: String = "",
@@ -91,29 +93,35 @@ class CodeStudioViewModel(
     }
 
     val catalogModels: StateFlow<List<AiModelDescriptor>> =
-        container.localDb.aiModelDao().observeAll()
-            .map { cached ->
-                val openRouterList = cached.map {
-                    AiModelDescriptor(
-                        id = it.id,
-                        name = it.name,
-                        provider = it.provider,
-                        description = it.description,
-                        contextLength = it.contextLength,
-                        promptPricePerMillion = it.promptPricePerMillion,
-                        completionPricePerMillion = it.completionPricePerMillion,
-                        supportsVision = it.supportsVision,
-                        supportsFiles = it.supportsFiles,
-                        supportsTools = it.supportsTools,
-                        modalityLabel = it.modalityLabel
-                    )
-                }
-                builtInGeminiModels + openRouterList
+        container.aiModelCatalog.models
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    private var lastCatalogRefreshMs: Long? = null
+
+    fun refreshModelCatalog(force: Boolean = false) {
+        if (_uiState.value.isRefreshingCatalog) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastCatalogRefreshMs?.let { now - it < 60_000L } == true) return
+        _uiState.update { it.copy(isRefreshingCatalog = true, catalogMessage = null) }
+        viewModelScope.launch {
+            try {
+                val result = container.aiModelCatalog.refresh()
+                lastCatalogRefreshMs = SystemClock.elapsedRealtime()
+                _uiState.update { it.copy(catalogMessage = result.message) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(catalogMessage = e.localizedMessage ?: "No se pudo actualizar el catálogo.") }
+            } finally {
+                _uiState.update { it.copy(isRefreshingCatalog = false) }
             }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), builtInGeminiModels)
+        }
+    }
 
     fun selectModel(model: AiModelDescriptor) {
-        _uiState.update { it.copy(selectedModel = model, errorMessage = null) }
+        _uiState.update {
+            if (it.isGenerating) it else it.copy(selectedModel = model, errorMessage = null)
+        }
     }
 
     fun setInheritActiveAesthetic(inherit: Boolean) {
@@ -174,7 +182,10 @@ class CodeStudioViewModel(
         if (prompt.isBlank() || _uiState.value.isGenerating) return
 
         val state = _uiState.value
-        val model = state.selectedModel
+        val model = state.selectedModel ?: run {
+            _uiState.update { it.copy(errorMessage = "Elige un modelo antes de enviar tu solicitud.") }
+            return
+        }
         if (model.provider == "openrouter" && !SecretsConfig.isOpenRouterConfigured) {
             _uiState.update {
                 it.copy(errorMessage = "OpenRouter API Key no configurada. Agrégala en Llaves o cambia a Gemini integrado.")
@@ -296,7 +307,10 @@ class CodeStudioViewModel(
         if (instruction.isBlank() || _uiState.value.isGenerating) return
 
         val state = _uiState.value
-        val model = state.selectedModel
+        val model = state.selectedModel ?: run {
+            _uiState.update { it.copy(errorMessage = "Elige un modelo antes de enviar tu solicitud.") }
+            return
+        }
         if (model.provider == "openrouter" && !SecretsConfig.isOpenRouterConfigured) {
             _uiState.update {
                 it.copy(errorMessage = "OpenRouter API Key no configurada. Agrégala en Llaves o cambia a Gemini integrado.")
@@ -519,7 +533,7 @@ class CodeStudioViewModel(
                 title = title,
                 description = "Importada desde archivo HTML",
                 htmlCode = cleanHtml,
-                modelId = _uiState.value.selectedModel.id,
+                modelId = "",
                 modelName = "Importada",
                 aestheticName = "Archivo local",
                 createdAtMillis = now,

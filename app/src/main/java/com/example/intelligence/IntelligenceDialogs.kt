@@ -112,7 +112,7 @@ private fun quickFamilyModels(catalog: List<AiModelDescriptor>): List<AiModelDes
 @Composable
 fun ModelCatalogDialog(
     models: List<AiModelDescriptor>,
-    selectedModel: AiModelDescriptor,
+    selectedModel: AiModelDescriptor?,
     isRefreshing: Boolean,
     statusMessage: String?,
     onRefresh: () -> Unit,
@@ -159,8 +159,8 @@ fun ModelCatalogDialog(
         val excluded = pinnedIds.toSet() + shortcutIds
         recentIds.filterNot { it in excluded }.mapNotNull(byId::get)
     }
-    val current = remember(byId, selectedModel.id, pinnedIds, recentIds, shortcutIds) {
-        byId[selectedModel.id]?.takeUnless { it.id in pinnedIds || it.id in recentIds || it.id in shortcutIds }
+    val current = remember(byId, selectedModel?.id, pinnedIds, recentIds, shortcutIds) {
+        byId[selectedModel?.id]?.takeUnless { it.id in pinnedIds || it.id in recentIds || it.id in shortcutIds }
     }
     val other = remember(filtered, pinned, shortcuts, recent, current) {
         val shown = (pinned + shortcuts + recent + listOfNotNull(current)).map { it.id }.toSet()
@@ -240,19 +240,19 @@ fun ModelCatalogDialog(
                 if (pinned.isNotEmpty()) {
                     item("pinned-header") { ModelSelectorSection("Fijados") }
                     items(pinned, key = { "pin:${it.id}" }) { model ->
-                        QuickModelRow(model, model.id == selectedModel.id, true, { select(model) }, { togglePin(model.id) })
+                        QuickModelRow(model, model.id == selectedModel?.id, true, { select(model) }, { togglePin(model.id) })
                     }
                 }
                 if (shortcuts.isNotEmpty()) {
                     item("quick-header") { ModelSelectorSection("Acceso rápido") }
                     items(shortcuts, key = { "quick:${it.id}" }) { model ->
-                        QuickModelRow(model, model.id == selectedModel.id, false, { select(model) }, { togglePin(model.id) })
+                        QuickModelRow(model, model.id == selectedModel?.id, false, { select(model) }, { togglePin(model.id) })
                     }
                 }
                 if (recent.isNotEmpty()) {
                     item("recents-header") { ModelSelectorSection("Recientes") }
                     items(recent, key = { "recent:${it.id}" }) { model ->
-                        QuickModelRow(model, model.id == selectedModel.id, false, { select(model) }, { togglePin(model.id) })
+                        QuickModelRow(model, model.id == selectedModel?.id, false, { select(model) }, { togglePin(model.id) })
                     }
                 }
                 if (current != null) {
@@ -266,7 +266,7 @@ fun ModelCatalogDialog(
                         ModelSelectorSection(if (hasFilters) "Más coincidencias" else "Catálogo")
                     }
                     items(other, key = { "catalog:${it.id}" }) { model ->
-                        QuickModelRow(model, model.id == selectedModel.id, false, { select(model) }, { togglePin(model.id) })
+                        QuickModelRow(model, model.id == selectedModel?.id, false, { select(model) }, { togglePin(model.id) })
                     }
                 }
                 if (filtered.isEmpty() && !isRefreshing) {
