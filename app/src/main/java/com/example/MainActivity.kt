@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -296,6 +300,8 @@ private fun OrbitEcosystemApp(
         }
 
         val navPos = effectiveProfile.nav.position
+        val handlesAtelierIme = currentRoute == ROUTE_ATELIER
+        val atelierImeOpen = handlesAtelierIme && WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val mainContent: @Composable (Modifier) -> Unit = { scaffoldModifier ->
             Scaffold(
                 modifier = scaffoldModifier,
@@ -304,7 +310,7 @@ private fun OrbitEcosystemApp(
                 bottomBar = {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         val playback = musicState.playbackState
-                        if (playback?.track != null && currentRoute != ROUTE_MUSIC && currentRoute != ROUTE_HOME) {
+                        if (!atelierImeOpen && playback?.track != null && currentRoute != ROUTE_MUSIC && currentRoute != ROUTE_HOME) {
                             OrbitMiniPlayerBar(
                                 playback = playback,
                                 onTogglePlayPause = { musicViewModel.togglePlayPause() },
@@ -316,7 +322,7 @@ private fun OrbitEcosystemApp(
                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                             )
                         }
-                        if (navPos == NavPosition.BOTTOM) {
+                        if (navPos == NavPosition.BOTTOM && !atelierImeOpen) {
                             OrbitConfigurableNavBar(
                                 navConfig = effectiveProfile.nav,
                                 entries = navEntries,
@@ -332,6 +338,7 @@ private fun OrbitEcosystemApp(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
+                        .then(if (handlesAtelierIme) Modifier.consumeWindowInsets(innerPadding) else Modifier)
                         .then(if (navPos != NavPosition.TOP) Modifier.statusBarsPadding() else Modifier),
                     contentAlignment = Alignment.TopCenter
                 ) {
@@ -507,38 +514,41 @@ private fun OrbitEcosystemApp(
         }
 
         OrbitDynamicBackground {
-            when (navPos) {
-                NavPosition.LEFT -> Row(modifier = Modifier.fillMaxSize()) {
-                    OrbitConfigurableNavBar(
-                        navConfig = effectiveProfile.nav,
-                        entries = navEntries,
-                        currentRoute = currentRoute,
-                        onSelect = { navigateToRoute(it) },
-                        onOpenCustomization = { navigateToRoute(ROUTE_CUSTOMIZATION) }
-                    )
-                    mainContent(Modifier.weight(1f).fillMaxHeight())
+            // Atelier's whole viewport handles the IME, not the list inside its Scaffold.
+            Box(Modifier.fillMaxSize().then(if (handlesAtelierIme) Modifier.imePadding() else Modifier)) {
+                when (navPos) {
+                    NavPosition.LEFT -> Row(modifier = Modifier.fillMaxSize()) {
+                        OrbitConfigurableNavBar(
+                            navConfig = effectiveProfile.nav,
+                            entries = navEntries,
+                            currentRoute = currentRoute,
+                            onSelect = { navigateToRoute(it) },
+                            onOpenCustomization = { navigateToRoute(ROUTE_CUSTOMIZATION) }
+                        )
+                        mainContent(Modifier.weight(1f).fillMaxHeight())
+                    }
+                    NavPosition.RIGHT -> Row(modifier = Modifier.fillMaxSize()) {
+                        mainContent(Modifier.weight(1f).fillMaxHeight())
+                        OrbitConfigurableNavBar(
+                            navConfig = effectiveProfile.nav,
+                            entries = navEntries,
+                            currentRoute = currentRoute,
+                            onSelect = { navigateToRoute(it) },
+                            onOpenCustomization = { navigateToRoute(ROUTE_CUSTOMIZATION) }
+                        )
+                    }
+                    NavPosition.TOP -> Column(modifier = Modifier.fillMaxSize()) {
+                        OrbitConfigurableNavBar(
+                            navConfig = effectiveProfile.nav,
+                            entries = navEntries,
+                            currentRoute = currentRoute,
+                            onSelect = { navigateToRoute(it) },
+                            onOpenCustomization = { navigateToRoute(ROUTE_CUSTOMIZATION) }
+                        )
+                        mainContent(Modifier.weight(1f).fillMaxWidth())
+                    }
+                    NavPosition.BOTTOM -> mainContent(Modifier.fillMaxSize())
                 }
-                NavPosition.RIGHT -> Row(modifier = Modifier.fillMaxSize()) {
-                    mainContent(Modifier.weight(1f).fillMaxHeight())
-                    OrbitConfigurableNavBar(
-                        navConfig = effectiveProfile.nav,
-                        entries = navEntries,
-                        currentRoute = currentRoute,
-                        onSelect = { navigateToRoute(it) },
-                        onOpenCustomization = { navigateToRoute(ROUTE_CUSTOMIZATION) }
-                    )
-                }
-                NavPosition.TOP -> Column(modifier = Modifier.fillMaxSize()) {
-                    OrbitConfigurableNavBar(
-                        navConfig = effectiveProfile.nav,
-                        entries = navEntries,
-                        currentRoute = currentRoute,
-                        onSelect = { navigateToRoute(it) },
-                        onOpenCustomization = { navigateToRoute(ROUTE_CUSTOMIZATION) }
-                    )
-                    mainContent(Modifier.weight(1f).fillMaxWidth())
-                }
-                NavPosition.BOTTOM -> mainContent(Modifier.fillMaxSize())
             }
         }
     }

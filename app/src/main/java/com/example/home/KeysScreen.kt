@@ -778,35 +778,19 @@ private fun FirebaseRuntimeConfigCard(
         snapshot.firestoreDatabaseIdConfigured
 
     OrbitPanel(accentColor = if (firebaseReady) accent else c.border) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    imageVector = if (firebaseReady) Icons.Default.CheckCircle else Icons.Default.Cloud,
-                    contentDescription = null,
-                    tint = if (firebaseReady) accent else c.textSecondary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text("Firebase Runtime (reemplaza google-services.json)", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
-            }
-            Text(
-                text = when {
-                    customConfigured -> "Activo (Llaves)"
-                    firebaseBundled && firebaseReady -> "Activo (compilado)"
-                    firebaseReady -> "Activo"
-                    else -> "Opcional · Modo local"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = if (firebaseReady) accent else c.textSecondary
-            )
-        }
+        OrbitKeyCardHeader(
+            title = "Firebase Runtime (reemplaza google-services.json)",
+            status = when {
+                customConfigured -> "Activo (Llaves)"
+                firebaseBundled && firebaseReady -> "Activo (compilado)"
+                firebaseReady -> "Activo"
+                else -> "Opcional · Modo local"
+            },
+            icon = if (firebaseReady) Icons.Default.CheckCircle else Icons.Default.Cloud,
+            titleColor = c.textPrimary,
+            statusColor = if (firebaseReady) accent else c.textSecondary,
+            testTagPrefix = "keys_firebase"
+        )
 
         Spacer(Modifier.height(6.dp))
         Text(
@@ -938,6 +922,43 @@ private fun FirebaseRuntimeConfigCard(
 }
 
 @Composable
+internal fun OrbitKeyCardHeader(
+    title: String,
+    status: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    titleColor: Color,
+    statusColor: Color,
+    testTagPrefix: String
+) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = statusColor,
+                modifier = Modifier.padding(top = 2.dp).size(20.dp)
+            )
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = titleColor,
+                modifier = Modifier.weight(1f).testTag("$testTagPrefix-title")
+            )
+        }
+        Text(
+            status,
+            style = MaterialTheme.typography.labelSmall,
+            color = statusColor,
+            modifier = Modifier.padding(start = 28.dp).testTag("$testTagPrefix-status")
+        )
+    }
+}
+
+@Composable
 private fun KeyEntryCard(
     title: String,
     description: String,
@@ -961,30 +982,14 @@ private fun KeyEntryCard(
     var revealText by remember { mutableStateOf(!maskInput) }
 
     OrbitPanel(accentColor = if (configured) accent else c.border) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    imageVector = if (configured) Icons.Default.CheckCircle else iconOverride,
-                    contentDescription = null,
-                    tint = if (configured) accent else c.textSecondary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(title, style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
-            }
-            Text(
-                text = if (configured) "Activa · $maskedValue" else inactiveStatusText,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (configured) accent else c.textSecondary
-            )
-        }
+        OrbitKeyCardHeader(
+            title = title,
+            status = if (configured) "Activa · $maskedValue" else inactiveStatusText,
+            icon = if (configured) Icons.Default.CheckCircle else iconOverride,
+            titleColor = c.textPrimary,
+            statusColor = if (configured) accent else c.textSecondary,
+            testTagPrefix = inputTestTag
+        )
 
         Spacer(Modifier.height(6.dp))
         Text(description, style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)

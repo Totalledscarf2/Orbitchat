@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -71,6 +70,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -129,6 +130,15 @@ fun AtelierScreen(
 
     // 0=Explorar, 1=Investigar, 2=Estudio (Auto / Manual / Híbrida), 3=Mi Atelier
     var activeTab by rememberSaveable { mutableIntStateOf(0) }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val selectTab: (Int) -> Unit = { tab ->
+        if (tab != activeTab) {
+            focusManager.clearFocus()
+            keyboard?.hide()
+            activeTab = tab
+        }
+    }
     var studioModality by rememberSaveable { mutableStateOf(StudioModality.HYBRID) }
     val context = LocalContext.current
 
@@ -149,7 +159,6 @@ fun AtelierScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .imePadding()
             .padding(horizontal = 16.dp)
     ) {
         Spacer(Modifier.height(8.dp))
@@ -188,7 +197,7 @@ fun AtelierScreen(
             ).forEach { (idx, label) ->
                 OrbitFilterChip(
                     selected = activeTab == idx,
-                    onClick = { activeTab = idx },
+                    onClick = { selectTab(idx) },
                     label = label,
                     accent = accent
                 )
@@ -261,7 +270,7 @@ fun AtelierScreen(
                 onCustomize = {
                     viewModel.loadIntoCustomizer(it)
                     studioModality = StudioModality.MANUAL
-                    activeTab = 2
+                    selectTab(2)
                 },
                 onGenerateWallpaper = onGenerateWallpaperForAesthetic,
                 onCreatePoster = onCreatePosterForAesthetic,
@@ -284,7 +293,7 @@ fun AtelierScreen(
                         useWebTavily = dossier.sources.isEmpty() && SecretsConfig.isTavilyConfigured
                     )
                     studioModality = StudioModality.HYBRID
-                    activeTab = 2
+                    selectTab(2)
                 },
                 accent = accent,
                 modifier = Modifier.weight(1f)
@@ -346,7 +355,7 @@ fun AtelierScreen(
                 onCustomize = {
                     viewModel.loadIntoCustomizer(it)
                     studioModality = StudioModality.HYBRID
-                    activeTab = 2
+                    selectTab(2)
                 },
                 onGenerateWallpaper = onGenerateWallpaperForAesthetic,
                 onCreatePoster = onCreatePosterForAesthetic,
@@ -376,7 +385,7 @@ fun AtelierScreen(
                 viewModel.closeDetail()
                 viewModel.loadIntoCustomizer(detail)
                 studioModality = StudioModality.MANUAL
-                activeTab = 2
+                selectTab(2)
             },
             onGenerateWallpaper = {
                 viewModel.closeDetail()

@@ -1,9 +1,9 @@
-name: Orbitchat 1.0.1 verification
-run-name: Orbitchat 1.0.1 verification
+name: Orbitchat 1.0.2 verification
+run-name: Orbitchat 1.0.2 verification
 
 on:
   push:
-    branches: [ feature/orbitchat-integrated-apk ]
+    branches: [ feature/orbitchat-compact-layout ]
   workflow_dispatch:
 
 jobs:
@@ -70,15 +70,15 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleDebug --no-daemon --max-workers=2 --console=plain -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"
 
-      - name: Verify routing, Spotify sync and launcher branding
+      - name: Verify routing, Spotify sync and launcher and compact layouts
         run: |
-          ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --console=plain -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8" --tests '*GeminiModelWireTest' --tests '*OpenRouterWireTest' --tests '*SpotifyPlaybackSyncTest' --tests '*ExampleRobolectricTest'
+          ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --console=plain -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8" --tests '*GeminiModelWireTest' --tests '*OpenRouterWireTest' --tests '*SpotifyPlaybackSyncTest' --tests '*ExampleRobolectricTest' --tests '*KeysCardHeaderTest'
 
       - name: Verify APK metadata
         run: |
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -1)"
           "$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk > /tmp/orbitchat-badging.txt
-          grep -F "versionCode='2' versionName='1.0.1'" /tmp/orbitchat-badging.txt
+          grep -F "versionCode='3' versionName='1.0.2'" /tmp/orbitchat-badging.txt
           grep -F "application-label:'Orbitchat'" /tmp/orbitchat-badging.txt
           grep -F "launchable-activity:" /tmp/orbitchat-badging.txt
           "$AAPT" dump resources app/build/outputs/apk/debug/app-debug.apk > /tmp/orbitchat-resources.txt
