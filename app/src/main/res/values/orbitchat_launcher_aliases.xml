@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="ic_orbitchat" type="mipmap">@mipmap/ic_launcher</item>
+    <item name="ic_orbitchat_round" type="mipmap">@mipmap/ic_launcher_round</item>
+</resources>
