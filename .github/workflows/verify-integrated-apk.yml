@@ -1,9 +1,9 @@
-name: Orbitchat 1.0.2 verification
-run-name: Orbitchat 1.0.2 verification
+name: Orbitchat 1.0.3 verification
+run-name: Orbitchat 1.0.3 verification
 
 on:
   push:
-    branches: [ feature/orbitchat-compact-layout ]
+    branches: [ feature/orbitchat-aesthetic-lab ]
   workflow_dispatch:
 
 jobs:
@@ -78,7 +78,7 @@ jobs:
         run: |
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -1)"
           "$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk > /tmp/orbitchat-badging.txt
-          grep -F "versionCode='3' versionName='1.0.2'" /tmp/orbitchat-badging.txt
+          grep -F "versionCode='4' versionName='1.0.3'" /tmp/orbitchat-badging.txt
           grep -F "application-label:'Orbitchat'" /tmp/orbitchat-badging.txt
           grep -F "launchable-activity:" /tmp/orbitchat-badging.txt
           "$AAPT" dump resources app/build/outputs/apk/debug/app-debug.apk > /tmp/orbitchat-resources.txt

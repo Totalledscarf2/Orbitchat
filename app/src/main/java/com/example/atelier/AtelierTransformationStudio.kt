@@ -99,7 +99,10 @@ fun AtelierTransformationStudio(
     onSaveAndInstall: (AestheticPackage) -> Unit,
     accent: Color,
     modifier: Modifier = Modifier,
-    onChooseGenerationModel: () -> Unit = {}
+    onChooseGenerationModel: () -> Unit = {},
+    creationOnly: Boolean = true,
+    basePackages: List<AestheticPackage> = AestheticCatalog.builtInPackages,
+    onLoadEditing: (AestheticPackage) -> Unit = {}
 ) {
     val aes = LocalOrbitAesthetic.current
     val c = aes.colors
@@ -118,22 +121,37 @@ fun AtelierTransformationStudio(
     }
 
     val editing = uiState.editingPackage
+    val hasCreationResult = uiState.lastOriginalCreationId == editing.id
+    val showOutput = if (creationOnly) hasCreationResult else uiState.isLabEditing
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
-        // 1. Modality Switcher: Automática / Manual / Híbrida
-        item {
+        if (!creationOnly) item {
             OrbitPanel(accentColor = accent, contentPadding = PaddingValues(12.dp)) {
-                Text("MODALIDAD DEL MOTOR ESTÉTICO", style = MaterialTheme.typography.labelSmall, color = accent)
+                Text("ELIGE UNA ESTÉTICA PARA EDITAR", style = MaterialTheme.typography.labelSmall, color = accent)
                 Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    StudioModality.entries.forEach { mod ->
+                    basePackages.forEach { pkg ->
+                        OrbitFilterChip(
+                            selected = uiState.isLabEditing && editing.id == pkg.id,
+                            onClick = { if (!uiState.isSynthesizing) onLoadEditing(pkg) },
+                            label = pkg.name,
+                            accent = accent
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StudioModality.entries.filter { it != StudioModality.AUTOMATIC }.forEach { mod ->
                         OrbitFilterChip(
                             selected = selectedModality == mod,
                             onClick = { onSelectModality(mod) },
@@ -147,7 +165,7 @@ fun AtelierTransformationStudio(
         }
 
         // 2. Live Embedded Real-Time Preview (always visible in Manual & Hybrid, or below Auto synthesis)
-        if (selectedModality != StudioModality.AUTOMATIC || uiState.previewPackage != null) {
+        if (showOutput) {
             item {
                 AtelierLivePreviewDeck(
                     pkg = editing,
@@ -159,24 +177,20 @@ fun AtelierTransformationStudio(
         }
 
         // 3. AI Synthesis / Proposal Card (Automática or Híbrida)
-        if (selectedModality == StudioModality.AUTOMATIC || selectedModality == StudioModality.HYBRID) {
+        if (creationOnly || selectedModality == StudioModality.HYBRID) {
             item {
                 OrbitPanel(accentColor = accent) {
                     Text(
-                        text = if (selectedModality == StudioModality.AUTOMATIC) {
-                            "Generación Estética Automática (10 Dimensiones)"
-                        } else {
-                            "Propuesta & Refinamiento Híbrido IA"
-                        },
+                        text = if (creationOnly) "Crear una estética nueva" else "Refinar o fusionar con IA",
                         style = MaterialTheme.typography.titleMedium,
                         color = c.textPrimary
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = if (selectedModality == StudioModality.AUTOMATIC) {
-                            "Atelier diseña interfaz, tipografía, geometría, materiales, iluminación, iconografía, animación y distribución automáticamente."
+                        text = if (creationOnly) {
+                            "Describe la estética que quieres crear desde cero o agrega imágenes de referencia."
                         } else {
-                            "Genera o refina una propuesta con lenguaje natural y ajusta cualquier parámetro manual abajo."
+                            "Refina una estética elegida arriba o selecciona dos bases distintas para fusionarlas."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = c.textSecondary
@@ -186,7 +200,7 @@ fun AtelierTransformationStudio(
                     AtelierModelPickerButton(uiState, onChooseGenerationModel, accent)
                     Spacer(Modifier.height(8.dp))
 
-                    if (selectedModality == StudioModality.HYBRID) {
+                    if (!creationOnly && uiState.isLabEditing) {
                         OrbitAdaptiveTextField(
                             value = refineInput,
                             onValueChange = { refineInput = it },
@@ -214,32 +228,34 @@ fun AtelierTransformationStudio(
                     OrbitAdaptiveTextField(
                         value = prompt,
                         onValueChange = { prompt = it },
-                        placeholder = "Nueva propuesta: Ej. Revista Bauhaus 1968, papel cálido, rojo vermellón y tipografía Courier",
-                        modifier = Modifier.fillMaxWidth().testTag("atelier_create_prompt"),
+                        placeholder = if (creationOnly) "Ej. Revista Bauhaus 1968, papel cálido y tipografía Courier" else "Indicaciones para la fusión (opcional)",
+                        modifier = Modifier.fillMaxWidth().testTag(if (creationOnly) "atelier_create_prompt" else "aesthetic_lab_fusion_prompt"),
                         maxLines = 4
                     )
                     Spacer(Modifier.height(8.dp))
-                    Text("FUSIONAR BASES (OPCIONAL)", style = MaterialTheme.typography.labelSmall, color = accent)
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        AestheticCatalog.builtInPackages.forEach { pkg ->
-                            val selected = baseA?.id == pkg.id || baseB?.id == pkg.id
-                            OrbitFilterChip(
-                                selected = selected,
-                                onClick = {
-                                    when {
-                                        baseA?.id == pkg.id -> baseA = null
-                                        baseB?.id == pkg.id -> baseB = null
-                                        baseA == null -> baseA = pkg
-                                        else -> baseB = pkg
-                                    }
-                                },
-                                label = pkg.name,
-                                accent = accent
-                            )
+                    if (!creationOnly) {
+                        Text("FUSIONAR DOS BASES", style = MaterialTheme.typography.labelSmall, color = accent)
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            basePackages.forEach { pkg ->
+                                val selected = baseA?.id == pkg.id || baseB?.id == pkg.id
+                                OrbitFilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        when {
+                                            baseA?.id == pkg.id -> baseA = null
+                                            baseB?.id == pkg.id -> baseB = null
+                                            baseA == null -> baseA = pkg
+                                            else -> baseB = pkg
+                                        }
+                                    },
+                                    label = pkg.name,
+                                    accent = accent
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -305,20 +321,35 @@ fun AtelierTransformationStudio(
                         Spacer(Modifier.height(8.dp))
                     }
                     OrbitActionButton(
-                        text = if (uiState.isSynthesizing) "Investigando y sintetizando..." else "Generar Nueva Propuesta",
+                        text = when {
+                            uiState.isSynthesizing -> "Generando…"
+                            creationOnly -> "Crear estética"
+                            else -> "Fusionar estéticas"
+                        },
                         icon = Icons.Default.AutoAwesome,
-                        enabled = (prompt.isNotBlank() || uiState.referenceImages.isNotEmpty()) &&
+                        enabled = (if (creationOnly) prompt.isNotBlank() || uiState.referenceImages.isNotEmpty()
+                            else baseA != null && baseB != null && baseA?.id != baseB?.id) &&
                             uiState.selectedGenerationModel != null && !uiState.isSynthesizing && !uiState.isResearching,
-                        onClick = { onSynthesize(prompt, baseA, baseB, genArt, autoCoherence, useWebTavily && integrationStatus.tavilyConfigured) },
+                        onClick = {
+                            if (creationOnly) {
+                                onSynthesize(prompt, null, null, genArt, autoCoherence, useWebTavily && integrationStatus.tavilyConfigured)
+                            } else {
+                                val first = baseA
+                                val second = baseB
+                                if (first != null && second != null && first.id != second.id) {
+                                    onSynthesize(prompt.ifBlank { "Fusiona estas dos estéticas" }, first, second, genArt, autoCoherence, useWebTavily && integrationStatus.tavilyConfigured)
+                                }
+                            }
+                        },
                         accent = accent,
-                        modifier = Modifier.fillMaxWidth().testTag("atelier_create_submit")
+                        modifier = Modifier.fillMaxWidth().testTag(if (creationOnly) "atelier_create_submit" else "aesthetic_lab_fusion_submit")
                     )
                 }
             }
         }
 
         val tavilySources = uiState.researchDossier?.sources.orEmpty()
-        if (tavilySources.isNotEmpty() || editing.sourceAttribution.contains("Tavily", ignoreCase = true)) {
+        if (showOutput && (tavilySources.isNotEmpty() || editing.sourceAttribution.contains("Tavily", ignoreCase = true))) {
             item {
                 OrbitPanel(accentColor = accent, contentPadding = PaddingValues(12.dp)) {
                     Text(
@@ -360,7 +391,7 @@ fun AtelierTransformationStudio(
             }
         }
 
-        uiState.conceptArtworkBitmap?.let { bmp ->
+        (if (showOutput) uiState.conceptArtworkBitmap else null)?.let { bmp ->
             item {
                 OrbitPanel(accentColor = accent) {
                     Text("ARTE CONCEPTUAL VINCULADO AL PAQUETE", style = MaterialTheme.typography.labelSmall, color = accent)
@@ -377,22 +408,12 @@ fun AtelierTransformationStudio(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxWidth().height(170.dp).clip(aes.chipShape())
                     )
-                    if (selectedModality == StudioModality.AUTOMATIC) {
-                        Spacer(Modifier.height(8.dp))
-                        OrbitActionButton(
-                            text = "Abrir en Híbrida para ajustar detalles",
-                            icon = Icons.Default.AutoFixHigh,
-                            onClick = { onSelectModality(StudioModality.HYBRID) },
-                            accent = accent,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
                 }
             }
         }
 
         // 4. Granular 10-Dimension Manual Controls (Manual or Híbrida)
-        if (selectedModality == StudioModality.MANUAL || selectedModality == StudioModality.HYBRID) {
+        if (!creationOnly && showOutput) {
             item {
                 OrbitPanel(accentColor = accent) {
                     Row(
@@ -463,10 +484,10 @@ fun AtelierTransformationStudio(
             }
         }
 
-        // 5. Actions Bar (Undo / Save Draft / Save & Install / Generative Wallpaper)
-        item {
+        // Save only an actual result or a package loaded in the separate laboratory.
+        if (showOutput) item {
             OrbitPanel(accentColor = accent, contentPadding = PaddingValues(12.dp)) {
-                if (uiState.canUndo) {
+                if (!creationOnly && uiState.canUndo) {
                     OrbitActionButton(
                         text = "Deshacer último cambio (${uiState.undoStack.size})",
                         icon = Icons.AutoMirrored.Filled.Undo,

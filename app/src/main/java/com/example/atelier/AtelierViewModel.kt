@@ -54,6 +54,8 @@ data class AtelierUiState(
     val modelCatalogMessage: String? = null,
     val researchDossier: AestheticResearchDossier? = null,
     val isSynthesizing: Boolean = false,
+    val lastOriginalCreationId: String? = null,
+    val isLabEditing: Boolean = false,
     val conceptArtworkBitmap: Bitmap? = null,
     val referenceImages: List<Bitmap> = emptyList(),
     val statusMessage: String? = null,
@@ -241,7 +243,6 @@ class AtelierViewModel(
         _uiState.update {
             it.copy(
                 previewPackage = coherent,
-                editingPackage = coherent,
                 statusMessage = "Vista previa activa: ${coherent.name}"
             )
         }
@@ -252,11 +253,12 @@ class AtelierViewModel(
     }
 
     fun loadIntoCustomizer(pkg: AestheticPackage) {
+        if (_uiState.value.isSynthesizing) return
         _uiState.update { state ->
             val nextUndo = if (state.editingPackage != pkg) {
                 (listOf(state.editingPackage) + state.undoStack).take(15)
             } else state.undoStack
-            state.copy(editingPackage = pkg, previewPackage = pkg, undoStack = nextUndo)
+            state.copy(editingPackage = pkg, previewPackage = pkg, undoStack = nextUndo, isLabEditing = true, lastOriginalCreationId = null, conceptArtworkBitmap = null)
         }
     }
 
@@ -329,6 +331,7 @@ class AtelierViewModel(
             _uiState.update {
                 it.copy(
                     editingPackage = readyPkg,
+                    isLabEditing = it.isLabEditing && it.editingPackage.id == readyPkg.id,
                     previewPackage = null,
                     statusMessage = "${readyPkg.name} instalada en todo ORBIT."
                 )
@@ -599,13 +602,36 @@ class AtelierViewModel(
         _uiState.update { it.copy(statusMessage = "Coherencia estética y contraste WCAG aplicados.") }
     }
 
+    fun createNewAesthetic(
+        description: String,
+        generateConceptArt: Boolean,
+        enforceCoherence: Boolean = true,
+        useWebTavily: Boolean = SecretsConfig.isTavilyConfigured
+    ) = synthesizeAestheticPackage(
+        description, null, null, generateConceptArt, enforceCoherence, useWebTavily,
+        originalCreation = true
+    )
+
+    fun fuseAesthetics(
+        description: String,
+        first: AestheticPackage,
+        second: AestheticPackage,
+        generateConceptArt: Boolean,
+        enforceCoherence: Boolean,
+        useWebTavily: Boolean
+    ) {
+        if (first.id == second.id) return
+        synthesizeAestheticPackage(description, first, second, generateConceptArt, enforceCoherence, useWebTavily)
+    }
+
     fun synthesizeAestheticPackage(
         description: String,
         blendBaseAestheticA: AestheticPackage?,
         blendBaseAestheticB: AestheticPackage?,
         generateConceptArt: Boolean,
         enforceCoherence: Boolean = true,
-        useWebTavily: Boolean = SecretsConfig.isTavilyConfigured
+        useWebTavily: Boolean = SecretsConfig.isTavilyConfigured,
+        originalCreation: Boolean = false
     ) {
         val clean = description.trim()
         val references = _uiState.value.referenceImages
@@ -853,6 +879,8 @@ class AtelierViewModel(
                 state.copy(
                     isSynthesizing = false,
                     editingPackage = pkg,
+                    lastOriginalCreationId = pkg.id.takeIf { originalCreation },
+                    isLabEditing = !originalCreation,
                     previewPackage = pkg,
                     undoStack = nextUndo,
                     conceptArtworkBitmap = art,
@@ -990,6 +1018,7 @@ class AtelierViewModel(
     }
 
     fun refineByConversation(instruction: String) {
+        if (!_uiState.value.isLabEditing || instruction.isBlank()) return
         val current = _uiState.value.editingPackage
         val prompt = """
             Sistema visual actual '${current.name}':

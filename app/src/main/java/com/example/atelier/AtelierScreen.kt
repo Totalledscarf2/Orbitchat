@@ -97,7 +97,9 @@ fun AtelierScreen(
     onOpenPostersStudio: () -> Unit = {},
     onCreatePosterForAesthetic: (AestheticPackage) -> Unit = {},
     onOpenCustomization: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    editingOnly: Boolean = false,
+    onOpenAestheticLab: (AestheticPackage) -> Unit = {}
 ) {
     val aes = LocalOrbitAesthetic.current
     val c = aes.colors
@@ -163,8 +165,8 @@ fun AtelierScreen(
     ) {
         Spacer(Modifier.height(8.dp))
         OrbitDepartmentHeader(
-            title = "Atelier",
-            subtitle = "Motor de Transformación Estética Integral · 10 Dimensiones",
+            title = if (editingOnly) "Laboratorio de estéticas" else "Atelier",
+            subtitle = if (editingOnly) "Refina, ajusta o fusiona estéticas existentes" else "Encuentra inspiración y crea estéticas desde cero",
             accent = accent,
             badge = "ACTIVA: ${activeAesthetic.name.uppercase()} · ${activeAesthetic.surfaceTreatment.label}",
             trailing = {
@@ -183,7 +185,7 @@ fun AtelierScreen(
 
         Spacer(Modifier.height(10.dp))
 
-        Row(
+        if (!editingOnly) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
@@ -192,7 +194,7 @@ fun AtelierScreen(
             listOf(
                 0 to "Explorar",
                 1 to "Investigar",
-                2 to "Estudio 10D",
+                2 to "Crear",
                 3 to "Mi Atelier (${savedPackages.size})"
             ).forEach { (idx, label) ->
                 OrbitFilterChip(
@@ -205,7 +207,7 @@ fun AtelierScreen(
         }
 
         Spacer(Modifier.height(8.dp))
-        Row(
+        if (!editingOnly) Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -253,7 +255,7 @@ fun AtelierScreen(
 
         Spacer(Modifier.height(8.dp))
 
-        when (activeTab) {
+        when (if (editingOnly) 2 else activeTab) {
             0 -> ExploreAestheticsTab(
                 activeId = activeAesthetic.id,
                 settings = settings,
@@ -267,11 +269,7 @@ fun AtelierScreen(
                         onApplyAestheticToSystem?.invoke(finalized)
                     }
                 },
-                onCustomize = {
-                    viewModel.loadIntoCustomizer(it)
-                    studioModality = StudioModality.MANUAL
-                    selectTab(2)
-                },
+                onCustomize = onOpenAestheticLab,
                 onGenerateWallpaper = onGenerateWallpaperForAesthetic,
                 onCreatePoster = onCreatePosterForAesthetic,
                 modifier = Modifier.weight(1f)
@@ -285,14 +283,11 @@ fun AtelierScreen(
                 onResearch = viewModel::researchAesthetic,
                 onChooseGenerationModel = openModelPicker,
                 onMaterialize = { dossier ->
-                    viewModel.synthesizeAestheticPackage(
-                        description = "Materializa '${dossier.topic}': ${dossier.visualCharacteristics}. ${dossier.aiCreativeInterpretation}",
-                        blendBaseAestheticA = null,
-                        blendBaseAestheticB = null,
+                    viewModel.createNewAesthetic(
+                        description = "Crea una estética nueva inspirada en la investigación sobre '${dossier.topic}': ${dossier.visualCharacteristics}. ${dossier.aiCreativeInterpretation}",
                         generateConceptArt = false,
                         useWebTavily = dossier.sources.isEmpty() && SecretsConfig.isTavilyConfigured
                     )
-                    studioModality = StudioModality.HYBRID
                     selectTab(2)
                 },
                 accent = accent,
@@ -307,15 +302,15 @@ fun AtelierScreen(
                 },
                 onRemoveImage = viewModel::removeReferenceImage,
                 onChooseGenerationModel = openModelPicker,
+                creationOnly = !editingOnly,
+                basePackages = (savedPackages + AestheticCatalog.builtInPackages).distinctBy { it.id },
+                onLoadEditing = viewModel::loadIntoCustomizer,
                 onSynthesize = { desc, baseA, baseB, genArt, coherence, useTavily ->
-                    viewModel.synthesizeAestheticPackage(
-                        description = desc,
-                        blendBaseAestheticA = baseA,
-                        blendBaseAestheticB = baseB,
-                        generateConceptArt = genArt,
-                        enforceCoherence = coherence,
-                        useWebTavily = useTavily
-                    )
+                    if (!editingOnly) {
+                        viewModel.createNewAesthetic(desc, genArt, coherence, useTavily)
+                    } else if (baseA != null && baseB != null) {
+                        viewModel.fuseAesthetics(desc, baseA, baseB, genArt, coherence, useTavily)
+                    }
                 },
                 onUpdateEditing = viewModel::updateEditingPackage,
                 onUndo = viewModel::undoLastChange,
@@ -352,11 +347,7 @@ fun AtelierScreen(
                         onApplyAestheticToSystem?.invoke(finalized)
                     }
                 },
-                onCustomize = {
-                    viewModel.loadIntoCustomizer(it)
-                    studioModality = StudioModality.HYBRID
-                    selectTab(2)
-                },
+                onCustomize = onOpenAestheticLab,
                 onGenerateWallpaper = onGenerateWallpaperForAesthetic,
                 onCreatePoster = onCreatePosterForAesthetic,
                 onDelete = viewModel::deleteSavedAesthetic,
@@ -383,9 +374,7 @@ fun AtelierScreen(
             },
             onCustomize = {
                 viewModel.closeDetail()
-                viewModel.loadIntoCustomizer(detail)
-                studioModality = StudioModality.MANUAL
-                selectTab(2)
+                onOpenAestheticLab(detail)
             },
             onGenerateWallpaper = {
                 viewModel.closeDetail()
@@ -662,7 +651,7 @@ private fun ExploreAestheticsTab(
                                 Spacer(Modifier.height(6.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OrbitActionButton(
-                                        text = "Editar",
+                                        text = "Laboratorio",
                                         icon = Icons.Default.Tune,
                                         onClick = { onCustomize(pkg) },
                                         accent = pkg.colors.secondary,
@@ -843,7 +832,7 @@ private fun ResearchAestheticsTab(
 
                     Spacer(Modifier.height(12.dp))
                     OrbitActionButton(
-                        text = "Materializar en Estudio 10D",
+                        text = "Crear a partir de la investigación",
                         icon = Icons.Default.AutoAwesome,
                         onClick = { onMaterialize(dossier) },
                         enabled = uiState.selectedGenerationModel != null && !uiState.isResearching && !uiState.isSynthesizing,
@@ -905,7 +894,7 @@ private fun MyAtelierTab(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Crea o edita una en Estudio 10D (Automática, Manual o Híbrida). Se guardan en tu dispositivo automáticamente.",
+                        "Crea una estética en Atelier. Las guardadas se pueden abrir en el Laboratorio.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = c.textSecondary
                     )
@@ -1070,7 +1059,7 @@ private fun MyAtelierTab(
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OrbitActionButton(text = "Editar", icon = Icons.Default.Tune, onClick = { onCustomize(pkg) }, accent = c.secondary, modifier = Modifier.weight(1f))
+                    OrbitActionButton(text = "Laboratorio", icon = Icons.Default.Tune, onClick = { onCustomize(pkg) }, accent = c.secondary, modifier = Modifier.weight(1f))
                     OrbitActionButton(text = "Fondo", icon = Icons.Default.Wallpaper, onClick = { onGenerateWallpaper(pkg) }, accent = pkg.colors.tertiary, modifier = Modifier.weight(1f))
                     OrbitActionButton(text = "Póster", icon = Icons.Default.Brush, onClick = { onCreatePoster(pkg) }, accent = pkg.colors.primary, modifier = Modifier.weight(1f))
                 }
@@ -1130,7 +1119,7 @@ private fun AestheticDossierDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = onCreatePoster) { Text("Póster", color = pkg.colors.secondary) }
                 TextButton(onClick = onGenerateWallpaper) { Text("Fondo", color = pkg.colors.tertiary) }
-                TextButton(onClick = onCustomize) { Text("Editar", color = c.secondary) }
+                TextButton(onClick = onCustomize) { Text("Laboratorio", color = c.secondary) }
                 TextButton(onClick = onPreview) { Text("Preview", color = c.primary) }
                 if (!isActive) TextButton(onClick = onInstall) { Text("Instalar", color = pkg.colors.primary) }
             }

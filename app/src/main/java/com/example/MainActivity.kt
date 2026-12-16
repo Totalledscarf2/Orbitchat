@@ -105,6 +105,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 
+private const val ROUTE_AESTHETIC_LAB = "aesthetic_lab"
+
 class MainActivity : ComponentActivity() {
 
     private val container: OrbitContainer by lazy { OrbitContainer(applicationContext) }
@@ -300,7 +302,7 @@ private fun OrbitEcosystemApp(
         }
 
         val navPos = effectiveProfile.nav.position
-        val handlesAtelierIme = currentRoute == ROUTE_ATELIER
+        val handlesAtelierIme = currentRoute == ROUTE_ATELIER || currentRoute == ROUTE_AESTHETIC_LAB
         val atelierImeOpen = handlesAtelierIme && WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val mainContent: @Composable (Modifier) -> Unit = { scaffoldModifier ->
             Scaffold(
@@ -412,26 +414,33 @@ private fun OrbitEcosystemApp(
                                     )
                                 }
                             }
-                            composable(ROUTE_ATELIER) {
-                                OrbitPillarScope(override = effectiveProfile.atelier.override) {
-                                    AtelierScreen(
-                                        viewModel = atelierViewModel,
-                                        settings = effectiveProfile.atelier,
-                                        onJumpToHomePreview = { navigateToRoute(ROUTE_HOME) },
-                                        onApplyAestheticToSystem = { pkg ->
-                                            customizationViewModel.applyAestheticPackage(pkg)
-                                        },
-                                        onGenerateWallpaperForAesthetic = { pkg ->
-                                            wallpapersViewModel.selectAesthetic(pkg, loadStarterIfEmptyOrRequested = true)
-                                            navigateToRoute(ROUTE_WALLPAPERS)
-                                        },
-                                        onOpenPostersStudio = { navigateToRoute(ROUTE_POSTERS) },
-                                        onCreatePosterForAesthetic = { pkg ->
-                                            postersViewModel.startNewPosterWithAesthetic(pkg)
-                                            navigateToRoute(ROUTE_POSTERS)
-                                        },
-                                        onOpenCustomization = { navigateToRoute(ROUTE_CUSTOMIZATION) }
-                                    )
+                            listOf(ROUTE_ATELIER, ROUTE_AESTHETIC_LAB).forEach { destination ->
+                                composable(destination) {
+                                    OrbitPillarScope(override = effectiveProfile.atelier.override) {
+                                        AtelierScreen(
+                                            viewModel = atelierViewModel,
+                                            settings = effectiveProfile.atelier,
+                                            editingOnly = destination == ROUTE_AESTHETIC_LAB,
+                                            onOpenAestheticLab = { pkg ->
+                                                atelierViewModel.loadIntoCustomizer(pkg)
+                                                navController.navigate(ROUTE_AESTHETIC_LAB) { launchSingleTop = true }
+                                            },
+                                            onJumpToHomePreview = { navigateToRoute(ROUTE_HOME) },
+                                            onApplyAestheticToSystem = { pkg ->
+                                                customizationViewModel.applyAestheticPackage(pkg)
+                                            },
+                                            onGenerateWallpaperForAesthetic = { pkg ->
+                                                wallpapersViewModel.selectAesthetic(pkg, loadStarterIfEmptyOrRequested = true)
+                                                navigateToRoute(ROUTE_WALLPAPERS)
+                                            },
+                                            onOpenPostersStudio = { navigateToRoute(ROUTE_POSTERS) },
+                                            onCreatePosterForAesthetic = { pkg ->
+                                                postersViewModel.startNewPosterWithAesthetic(pkg)
+                                                navigateToRoute(ROUTE_POSTERS)
+                                            },
+                                            onOpenCustomization = { navigateToRoute(ROUTE_CUSTOMIZATION) }
+                                        )
+                                    }
                                 }
                             }
                             composable(ROUTE_WALLPAPERS) {
@@ -495,7 +504,10 @@ private fun OrbitEcosystemApp(
                             composable(ROUTE_CUSTOMIZATION) {
                                 OrbitCustomizationScreen(
                                     viewModel = customizationViewModel,
-                                    onOpenWallpapersStudio = { navigateToRoute(ROUTE_WALLPAPERS) }
+                                    onOpenWallpapersStudio = { navigateToRoute(ROUTE_WALLPAPERS) },
+                                    onOpenAestheticLab = {
+                                        navController.navigate(ROUTE_AESTHETIC_LAB) { launchSingleTop = true }
+                                    }
                                 )
                             }
                             composable(ROUTE_ACCOUNT) {

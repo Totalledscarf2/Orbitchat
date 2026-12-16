@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,7 +42,8 @@ import com.example.atelier.chipShape
 fun OrbitCustomizationScreen(
     viewModel: OrbitCustomizationViewModel,
     onOpenWallpapersStudio: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenAestheticLab: () -> Unit = {}
 ) {
     val aes = LocalOrbitAesthetic.current
     val c = aes.colors
@@ -79,6 +81,13 @@ fun OrbitCustomizationScreen(
         )
 
         Spacer(Modifier.height(8.dp))
+
+        TextButton(
+            onClick = onOpenAestheticLab,
+            modifier = Modifier.fillMaxWidth().testTag("customization_open_aesthetic_lab")
+        ) {
+            Text("Laboratorio de estéticas", color = c.primary)
+        }
 
         if (showPreview && activeTab != 2) {
             LiveOrbitPreviewCard(profile = activeProfile)
