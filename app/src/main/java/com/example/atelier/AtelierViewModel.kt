@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.OrbitContainer
 import com.example.core.firebase.AtelierAestheticDoc
 import com.example.core.firebase.OrbitUserProfile
+import com.example.core.network.AiModelDescriptor
 import com.example.core.network.SecretsConfig
 import com.example.core.network.TavilySearchMode
 import com.example.core.network.TavilySource
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -47,6 +49,9 @@ data class AtelierUiState(
     val editingPackage: AestheticPackage = AestheticCatalog.frutigerAero,
     val undoStack: List<AestheticPackage> = emptyList(),
     val isResearching: Boolean = false,
+    val selectedGenerationModel: AiModelDescriptor? = null,
+    val isRefreshingModels: Boolean = false,
+    val modelCatalogMessage: String? = null,
     val researchDossier: AestheticResearchDossier? = null,
     val isSynthesizing: Boolean = false,
     val conceptArtworkBitmap: Bitmap? = null,
@@ -64,6 +69,97 @@ class AtelierViewModel(
 
     private val _uiState = MutableStateFlow(AtelierUiState())
     val uiState: StateFlow<AtelierUiState> = _uiState.asStateFlow()
+
+    val generationModels: StateFlow<List<AiModelDescriptor>> = container.aiModelCatalog.models
+        .map { models -> models.filter { model ->
+            model.provider in setOf("firebase_ai", "openrouter") &&
+                model.modalityLabel.substringAfter("->", "text").split('+', ',').any { it.trim().equals("text", ignoreCase = true) }
+        } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun selectGenerationModel(model: AiModelDescriptor) {
+        if (_uiState.value.isResearching || _uiState.value.isSynthesizing) return
+        _uiState.update { it.copy(selectedGenerationModel = model, errorMessage = null) }
+    }
+
+    fun refreshGenerationModels() {
+        if (_uiState.value.isRefreshingModels) return
+        _uiState.update { it.copy(isRefreshingModels = true, modelCatalogMessage = null) }
+        viewModelScope.launch {
+            try {
+                val result = container.aiModelCatalog.refresh()
+                _uiState.update { it.copy(modelCatalogMessage = result.message) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _uiState.update { it.copy(modelCatalogMessage = error.localizedMessage ?: "No se pudo actualizar el catálogo.") }
+            } finally {
+                _uiState.update { it.copy(isRefreshingModels = false) }
+            }
+        }
+    }
+
+    private fun requireGenerationModel(references: List<Bitmap>): AiModelDescriptor? {
+        val state = _uiState.value
+        if (state.isResearching || state.isSynthesizing) return null
+        val selected = state.selectedGenerationModel
+        val error = when {
+            selected == null -> "Elige un modelo para Atelier."
+            selected.provider == "openrouter" && !SecretsConfig.isOpenRouterConfigured ->
+                "Configura tu clave de OpenRouter en Llaves para usar ${selected.id}."
+            references.isNotEmpty() && !selected.supportsVision ->
+                "${selected.id} no admite referencias visuales. Cambia de modelo o quita las imágenes."
+            else -> null
+        }
+        if (error != null) {
+            _uiState.update { it.copy(errorMessage = error) }
+            return null
+        }
+        return selected
+    }
+
+    private suspend fun generateAtelierJson(
+        model: AiModelDescriptor,
+        prompt: String,
+        properties: Map<String, Schema>,
+        references: List<Bitmap>,
+        maxTokens: Int = 4096
+    ): JSONObject {
+        val raw = when (model.provider) {
+            "firebase_ai" -> container.geminiAi.generateStructuredJson(
+                prompt = prompt,
+                schema = Schema.obj(properties = properties),
+                attachedBitmaps = references,
+                maxTokens = maxTokens,
+                modelId = model.id
+            )
+            "openrouter" -> container.openRouterClient.chatCompletionWithOptionalTavilyTool(
+                model = model,
+                history = emptyList(),
+                userPrompt = buildString {
+                    appendLine(prompt)
+                    appendLine()
+                    appendLine("Devuelve solo un objeto JSON válido, sin comentarios ni Markdown. Usa estas claves exactas: ${properties.keys.joinToString()}.")
+                    appendLine("Usa listas de cadenas para materials, principles y variations si aparecen entre las claves. Los valores de escala, intensidad, grados, pesos, columnas, padding, dimensiones y bordes son números. isDark, uppercaseHeaders, cutCorners y navShowLabels son booleanos.")
+                },
+                attachedBitmaps = references,
+                temperature = 0.55,
+                maxTokens = maxTokens,
+                allowAutonomousTavilyTool = false,
+                canAffordSearchTokens = { false },
+                onToolStatus = {},
+                systemPrompt = "Eres el motor de diseño de Atelier. Devuelve exclusivamente el objeto JSON solicitado."
+            ).content
+            else -> error("El proveedor ${model.provider} no está disponible en Atelier.")
+        }
+        val trimmed = raw.trim()
+        val content = if (trimmed.startsWith("```") && trimmed.endsWith("```")) {
+            trimmed.removePrefix("```").removeSuffix("```").trim()
+                .replaceFirst(Regex("(?i)^json\\s*"), "")
+        } else trimmed
+        return runCatching { JSONObject(content.trim()) }
+            .getOrElse { throw IllegalStateException("El modelo ${model.id} no devolvió un objeto JSON válido.", it) }
+    }
 
     private var lastUndoPushMs = 0L
 
@@ -400,6 +496,8 @@ class AtelierViewModel(
     fun researchAesthetic(topic: String, useWebTavily: Boolean) {
         val clean = topic.trim()
         if (clean.isBlank()) return
+        val references = _uiState.value.referenceImages
+        val model = requireGenerationModel(references) ?: return
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -408,7 +506,7 @@ class AtelierViewModel(
                     statusMessage = if (useWebTavily && SecretsConfig.isTavilyConfigured) {
                         "Buscando '$clean' en la web con Tavily..."
                     } else {
-                        "Investigando '$clean' con IA..."
+                        "Investigando '$clean' con ${model.id}…"
                     }
                 )
             }
@@ -416,6 +514,7 @@ class AtelierViewModel(
                 val lookup = if (useWebTavily) {
                     runCatching { fetchTavilyAestheticContext(clean, TavilySearchMode.EXHAUSTIVO) }
                         .getOrElse { err ->
+                            if (err is CancellationException) throw err
                             TavilyAestheticLookup(
                                 emptyList(),
                                 "",
@@ -426,16 +525,14 @@ class AtelierViewModel(
                     TavilyAestheticLookup(emptyList(), "", null)
                 }
 
-                val schema = Schema.obj(
-                    properties = mapOf(
-                        "era" to Schema.string(),
-                        "documentedOrigins" to Schema.string(),
-                        "visualCharacteristics" to Schema.string(),
-                        "designPhilosophy" to Schema.string(),
-                        "materials" to Schema.array(Schema.string()),
-                        "variations" to Schema.array(Schema.string()),
-                        "aiCreativeInterpretation" to Schema.string()
-                    )
+                val properties = mapOf(
+                    "era" to Schema.string(),
+                    "documentedOrigins" to Schema.string(),
+                    "visualCharacteristics" to Schema.string(),
+                    "designPhilosophy" to Schema.string(),
+                    "materials" to Schema.array(Schema.string()),
+                    "variations" to Schema.array(Schema.string()),
+                    "aiCreativeInterpretation" to Schema.string()
                 )
                 val prompt = buildString {
                     appendLine("Investiga a profundidad la estética digital/visual: \"$clean\".")
@@ -443,7 +540,7 @@ class AtelierViewModel(
                         appendLine("Fuentes reales recuperadas por Tavily (Aesthetics Wiki / web):")
                         appendLine(lookup.webContext)
                     }
-                    if (_uiState.value.referenceImages.isNotEmpty()) {
+                    if (references.isNotEmpty()) {
                         appendLine("El usuario adjuntó imágenes de referencia visual; analiza su composición, materiales, colores, tipografía, iluminación y jerarquía.")
                     }
                     appendLine("Distingue claramente entre información histórica documentada ('documentedOrigins') e interpretación creativa para una app móvil ('aiCreativeInterpretation').")
@@ -457,12 +554,10 @@ class AtelierViewModel(
                     appendLine("- \"aiCreativeInterpretation\" (string)")
                 }
 
-                val jsonStr = container.geminiAi.generateStructuredJson(
-                    prompt = prompt,
-                    schema = schema,
-                    attachedBitmaps = _uiState.value.referenceImages
-                )
-                val obj = JSONObject(jsonStr)
+                val obj = generateAtelierJson(model, prompt, properties, references)
+                check(obj.optString("visualCharacteristics").isNotBlank() && obj.optString("designPhilosophy").isNotBlank()) {
+                    "${model.id} devolvió un dossier incompleto."
+                }
                 fun JSONArray?.toList(): List<String> =
                     if (this == null) emptyList() else (0 until length()).mapNotNull { optString(it).takeIf { s -> s.isNotBlank() } }
 
@@ -491,25 +586,9 @@ class AtelierViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e("AtelierVM", "Research failed, building local dossier", e)
-                val fallbackPkg = buildDeterministicFallbackPackage(clean, null, null)
-                val localDossier = AestheticResearchDossier(
-                    topic = clean,
-                    era = fallbackPkg.era,
-                    documentedOrigins = "Referencia rápida generada localmente para '$clean'. ${fallbackPkg.originSummary}",
-                    visualCharacteristics = "Paleta principal ${fallbackPkg.colors.primaryHex}, tratamiento ${fallbackPkg.surfaceTreatment.label} y tipografía ${fallbackPkg.typography.displayFont.label}.",
-                    designPhilosophy = fallbackPkg.visualPhilosophy,
-                    materials = fallbackPkg.materials,
-                    variations = listOf("$clean Luminoso", "$clean Oscuro / Neón"),
-                    aiCreativeInterpretation = "Propuesta lista para materializar en el Estudio 10D y ajustar en vivo.",
-                    sources = emptyList()
-                )
+                Log.e("AtelierVM", "Atelier research failed for ${model.id}", e)
                 _uiState.update {
-                    it.copy(
-                        isResearching = false,
-                        researchDossier = localDossier,
-                        errorMessage = e.localizedMessage ?: "No se pudo consultar la IA en la nube; se generó un dossier local."
-                    )
+                    it.copy(isResearching = false, statusMessage = null, errorMessage = e.localizedMessage ?: "No se pudo investigar con ${model.id}.")
                 }
             }
         }
@@ -529,7 +608,9 @@ class AtelierViewModel(
         useWebTavily: Boolean = SecretsConfig.isTavilyConfigured
     ) {
         val clean = description.trim()
-        if (clean.isBlank() && _uiState.value.referenceImages.isEmpty()) return
+        val references = _uiState.value.referenceImages
+        if (clean.isBlank() && references.isEmpty()) return
+        val model = requireGenerationModel(references) ?: return
 
         viewModelScope.launch {
             _uiState.update {
@@ -539,14 +620,12 @@ class AtelierViewModel(
                     statusMessage = if (useWebTavily && SecretsConfig.isTavilyConfigured && clean.isNotBlank()) {
                         "Investigando '$clean' en Tavily Web antes de sintetizar..."
                     } else {
-                        "Sintetizando transformación estética en 10 dimensiones..."
+                        "Sintetizando con ${model.id}…"
                     },
                     conceptArtworkBitmap = null
                 )
             }
             val newId = "custom_${System.currentTimeMillis()}"
-            var usedLocalFallback = false
-            var synthesisErrorMsg: String? = null
             var usedSources: List<TavilySource> = emptyList()
             var tavilyWebContext = ""
             var tavilyNotice: String? = null
@@ -564,6 +643,7 @@ class AtelierViewModel(
                 } else {
                     val lookup = runCatching { fetchTavilyAestheticContext(clean, TavilySearchMode.BUSCA) }
                         .getOrElse { err ->
+                            if (err is CancellationException) throw err
                             TavilyAestheticLookup(
                                 emptyList(),
                                 "",
@@ -591,82 +671,80 @@ class AtelierViewModel(
             }
 
             _uiState.update {
-                it.copy(statusMessage = "Sintetizando transformación estética en 10 dimensiones...")
+                it.copy(statusMessage = "Sintetizando con ${model.id}…")
             }
 
             val rawPkg: AestheticPackage = try {
-                val schema = Schema.obj(
-                    properties = mapOf(
-                        "name" to Schema.string(),
-                        "subtitle" to Schema.string(),
-                        "era" to Schema.string(),
-                        "originSummary" to Schema.string(),
-                        "visualPhilosophy" to Schema.string(),
-                        "materials" to Schema.array(Schema.string()),
-                        "principles" to Schema.array(Schema.string()),
-                        "backgroundHex" to Schema.string(),
-                        "backgroundSecondaryHex" to Schema.string(),
-                        "surfaceHex" to Schema.string(),
-                        "surfaceElevatedHex" to Schema.string(),
-                        "surfaceAlpha" to Schema.double(),
-                        "primaryHex" to Schema.string(),
-                        "onPrimaryHex" to Schema.string(),
-                        "secondaryHex" to Schema.string(),
-                        "tertiaryHex" to Schema.string(),
-                        "textPrimaryHex" to Schema.string(),
-                        "textSecondaryHex" to Schema.string(),
-                        "borderHex" to Schema.string(),
-                        "glowHex" to Schema.string(),
-                        "isDark" to Schema.boolean(),
-                        "displayFont" to Schema.enumeration(OrbitFontChoice.entries.map { it.name }),
-                        "bodyFont" to Schema.enumeration(OrbitFontChoice.entries.map { it.name }),
-                        "monoFont" to Schema.enumeration(OrbitFontChoice.entries.map { it.name }),
-                        "uppercaseHeaders" to Schema.boolean(),
-                        "displayWeight" to Schema.integer(),
-                        "fontScale" to Schema.double(),
-                        "displayScaleMultiplier" to Schema.double(),
-                        "displayLetterSpacingSp" to Schema.double(),
-                        "cardCornerDp" to Schema.integer(),
-                        "cutCorners" to Schema.boolean(),
-                        "hardShadowOffsetDp" to Schema.integer(),
-                        "borderWidthDp" to Schema.double(),
-                        "frameStyle" to Schema.enumeration(AestheticFrameStyle.entries.map { it.name }),
-                        "surfaceTreatment" to Schema.enumeration(SurfaceTreatment.entries.map { it.name }),
-                        "surfaceTexture" to Schema.enumeration(SurfaceTextureOverlay.entries.map { it.name }),
-                        "textureIntensity" to Schema.double(),
-                        "patternIntensity" to Schema.double(),
-                        "gradientAngleDeg" to Schema.double(),
-                        "gradientIntensity" to Schema.double(),
-                        "glowIntensity" to Schema.double(),
-                        "specularHighlightStrength" to Schema.double(),
-                        "vignetteStrength" to Schema.double(),
-                        "iconStyleName" to Schema.enumeration(listOf("OUTLINED", "FILLED", "ROUNDED", "SHARP")),
-                        "ornamentStyle" to Schema.enumeration(AestheticOrnamentStyle.entries.map { it.name }),
-                        "motionStyle" to Schema.enumeration(MotionStyle.entries.map { it.name }),
-                        "speedMultiplier" to Schema.double(),
-                        "pressBounceScale" to Schema.double(),
-                        "densityMultiplier" to Schema.double(),
-                        "screenPaddingDp" to Schema.integer(),
-                        "itemGapDp" to Schema.integer(),
-                        "homeLayout" to Schema.enumeration(HomeLayoutStyle.entries.map { it.name }),
-                        "navChrome" to Schema.enumeration(NavChromeStyle.entries.map { it.name }),
-                        "navPositionName" to Schema.enumeration(listOf("LEFT", "RIGHT", "TOP", "BOTTOM")),
-                        "navWidthDp" to Schema.integer(),
-                        "navShowLabels" to Schema.boolean(),
-                        "searchBarStyleName" to Schema.enumeration(listOf("FROSTED_PILL", "OUTLINED_BOX", "MINIMAL_LINE", "SOLID_CARD")),
-                        "logoPositionName" to Schema.enumeration(listOf("CENTER", "LEFT", "RIGHT")),
-                        "pillarColumns" to Schema.integer(),
-                        "backgroundPattern" to Schema.enumeration(BackgroundPattern.entries.map { it.name }),
-                        "intelligenceChatLayout" to Schema.enumeration(listOf("BUBBLES", "TERMINAL", "EDITORIAL")),
-                        "musicPlayerLayout" to Schema.enumeration(listOf("COSMIC_CARD", "VINYL_ORBIT", "STUDIO_DECK", "MINIMAL_BAR")),
-                        "musicControlStyle" to Schema.enumeration(listOf("FILLED_CIRCLE", "GLASS_PILL", "OUTLINE_SHARP")),
-                        "singulusGalleryLayout" to Schema.enumeration(listOf("LIST", "GRID", "SPOTLIGHT")),
-                        "atelierCatalogLayout" to Schema.enumeration(listOf("CARDS", "COMPACT_GRID", "MAGAZINE")),
-                        "intelAccentHex" to Schema.string(),
-                        "atelierAccentHex" to Schema.string(),
-                        "musicAccentHex" to Schema.string(),
-                        "singulusAccentHex" to Schema.string()
-                    )
+                val properties = mapOf(
+                    "name" to Schema.string(),
+                    "subtitle" to Schema.string(),
+                    "era" to Schema.string(),
+                    "originSummary" to Schema.string(),
+                    "visualPhilosophy" to Schema.string(),
+                    "materials" to Schema.array(Schema.string()),
+                    "principles" to Schema.array(Schema.string()),
+                    "backgroundHex" to Schema.string(),
+                    "backgroundSecondaryHex" to Schema.string(),
+                    "surfaceHex" to Schema.string(),
+                    "surfaceElevatedHex" to Schema.string(),
+                    "surfaceAlpha" to Schema.double(),
+                    "primaryHex" to Schema.string(),
+                    "onPrimaryHex" to Schema.string(),
+                    "secondaryHex" to Schema.string(),
+                    "tertiaryHex" to Schema.string(),
+                    "textPrimaryHex" to Schema.string(),
+                    "textSecondaryHex" to Schema.string(),
+                    "borderHex" to Schema.string(),
+                    "glowHex" to Schema.string(),
+                    "isDark" to Schema.boolean(),
+                    "displayFont" to Schema.enumeration(OrbitFontChoice.entries.map { it.name }),
+                    "bodyFont" to Schema.enumeration(OrbitFontChoice.entries.map { it.name }),
+                    "monoFont" to Schema.enumeration(OrbitFontChoice.entries.map { it.name }),
+                    "uppercaseHeaders" to Schema.boolean(),
+                    "displayWeight" to Schema.integer(),
+                    "fontScale" to Schema.double(),
+                    "displayScaleMultiplier" to Schema.double(),
+                    "displayLetterSpacingSp" to Schema.double(),
+                    "cardCornerDp" to Schema.integer(),
+                    "cutCorners" to Schema.boolean(),
+                    "hardShadowOffsetDp" to Schema.integer(),
+                    "borderWidthDp" to Schema.double(),
+                    "frameStyle" to Schema.enumeration(AestheticFrameStyle.entries.map { it.name }),
+                    "surfaceTreatment" to Schema.enumeration(SurfaceTreatment.entries.map { it.name }),
+                    "surfaceTexture" to Schema.enumeration(SurfaceTextureOverlay.entries.map { it.name }),
+                    "textureIntensity" to Schema.double(),
+                    "patternIntensity" to Schema.double(),
+                    "gradientAngleDeg" to Schema.double(),
+                    "gradientIntensity" to Schema.double(),
+                    "glowIntensity" to Schema.double(),
+                    "specularHighlightStrength" to Schema.double(),
+                    "vignetteStrength" to Schema.double(),
+                    "iconStyleName" to Schema.enumeration(listOf("OUTLINED", "FILLED", "ROUNDED", "SHARP")),
+                    "ornamentStyle" to Schema.enumeration(AestheticOrnamentStyle.entries.map { it.name }),
+                    "motionStyle" to Schema.enumeration(MotionStyle.entries.map { it.name }),
+                    "speedMultiplier" to Schema.double(),
+                    "pressBounceScale" to Schema.double(),
+                    "densityMultiplier" to Schema.double(),
+                    "screenPaddingDp" to Schema.integer(),
+                    "itemGapDp" to Schema.integer(),
+                    "homeLayout" to Schema.enumeration(HomeLayoutStyle.entries.map { it.name }),
+                    "navChrome" to Schema.enumeration(NavChromeStyle.entries.map { it.name }),
+                    "navPositionName" to Schema.enumeration(listOf("LEFT", "RIGHT", "TOP", "BOTTOM")),
+                    "navWidthDp" to Schema.integer(),
+                    "navShowLabels" to Schema.boolean(),
+                    "searchBarStyleName" to Schema.enumeration(listOf("FROSTED_PILL", "OUTLINED_BOX", "MINIMAL_LINE", "SOLID_CARD")),
+                    "logoPositionName" to Schema.enumeration(listOf("CENTER", "LEFT", "RIGHT")),
+                    "pillarColumns" to Schema.integer(),
+                    "backgroundPattern" to Schema.enumeration(BackgroundPattern.entries.map { it.name }),
+                    "intelligenceChatLayout" to Schema.enumeration(listOf("BUBBLES", "TERMINAL", "EDITORIAL")),
+                    "musicPlayerLayout" to Schema.enumeration(listOf("COSMIC_CARD", "VINYL_ORBIT", "STUDIO_DECK", "MINIMAL_BAR")),
+                    "musicControlStyle" to Schema.enumeration(listOf("FILLED_CIRCLE", "GLASS_PILL", "OUTLINE_SHARP")),
+                    "singulusGalleryLayout" to Schema.enumeration(listOf("LIST", "GRID", "SPOTLIGHT")),
+                    "atelierCatalogLayout" to Schema.enumeration(listOf("CARDS", "COMPACT_GRID", "MAGAZINE")),
+                    "intelAccentHex" to Schema.string(),
+                    "atelierAccentHex" to Schema.string(),
+                    "musicAccentHex" to Schema.string(),
+                    "singulusAccentHex" to Schema.string()
                 )
 
                 val prompt = buildString {
@@ -686,7 +764,7 @@ class AtelierViewModel(
                             appendLine("Contexto investigado de '${d.topic}': ${d.visualCharacteristics} | ${d.designPhilosophy}")
                         }
                     }
-                    if (_uiState.value.referenceImages.isNotEmpty()) {
+                    if (references.isNotEmpty()) {
                         appendLine("Analiza las imágenes adjuntas (colores exactos, materiales, tipografía, iluminación, composición) e intégralas en el sistema visual.")
                     }
                     appendLine()
@@ -711,14 +789,12 @@ class AtelierViewModel(
                     appendLine("IMPORTANTE: Diferencia radicalmente esta estética en paleta, tipografía, frameStyle, textura, bordes y layout según lo investigado.")
                 }
 
-                val jsonStr = container.geminiAi.generateStructuredJson(
-                    prompt = prompt,
-                    schema = schema,
-                    attachedBitmaps = _uiState.value.referenceImages,
-                    maxTokens = 8192
-                )
+                val obj = generateAtelierJson(model, prompt, properties, references, maxTokens = 8192)
+                check(obj.optString("name").isNotBlank() && obj.optString("primaryHex").matches(Regex("^#[0-9A-Fa-f]{6}$"))) {
+                    "${model.id} devolvió una estética incompleta o una paleta inválida."
+                }
                 val parsed = parseSynthesizedPackageJson(
-                    jsonStr = jsonStr,
+                    o = obj,
                     newId = newId,
                     cleanPrompt = clean,
                     blendA = blendBaseAestheticA,
@@ -735,24 +811,37 @@ class AtelierViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w("AtelierVM", "AI synthesis failed, using guaranteed deterministic local synthesizer", e)
-                usedLocalFallback = true
-                synthesisErrorMsg = e.localizedMessage
-                buildDeterministicFallbackPackage(clean, blendBaseAestheticA, blendBaseAestheticB, newId)
+                Log.w("AtelierVM", "Atelier synthesis failed for ${model.id}", e)
+                _uiState.update {
+                    it.copy(isSynthesizing = false, statusMessage = null, errorMessage = e.localizedMessage ?: "No se pudo generar la estética con ${model.id}.")
+                }
+                return@launch
             }
 
             var pkg = if (enforceCoherence) enforceAestheticCoherence(rawPkg) else rawPkg
 
             var art: Bitmap? = null
             if (generateConceptArt) {
-                _uiState.update { it.copy(statusMessage = "Generando arte conceptual con Nano Banana 2.1...") }
-                art = runCatching {
+                _uiState.update { it.copy(statusMessage = "Generando arte conceptual por separado con Gemini Nano Banana 3…") }
+                art = try {
                     container.geminiAi.generatePortraitImage(
                         "Abstract digital aesthetic moodboard artwork for '${pkg.name}': ${pkg.visualPhilosophy}. Colors ${pkg.colors.backgroundHex}, ${pkg.colors.primaryHex}, ${pkg.colors.secondaryHex}. High design quality, no text."
                     )
-                }.getOrNull()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w("AtelierVM", "Optional concept art failed", error)
+                    null
+                }
                 if (art != null) {
-                    val savedArtUri = container.atelierStore.persistConceptArtwork(pkg.id, art)
+                    val savedArtUri = try {
+                        container.atelierStore.persistConceptArtwork(pkg.id, art)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        Log.w("AtelierVM", "Optional concept art could not be saved", error)
+                        null
+                    }
                     if (!savedArtUri.isNullOrBlank()) {
                         pkg = pkg.copy(customWallpaperUri = savedArtUri)
                     }
@@ -767,15 +856,12 @@ class AtelierViewModel(
                     previewPackage = pkg,
                     undoStack = nextUndo,
                     conceptArtworkBitmap = art,
-                    errorMessage = if (usedLocalFallback && !synthesisErrorMsg.isNullOrBlank()) {
-                        "La IA en la nube falló ($synthesisErrorMsg). Se aplicó una síntesis local aproximada."
-                    } else null,
+                    errorMessage = null,
                     statusMessage = when {
-                        usedLocalFallback -> "Síntesis local aplicada para '${pkg.name}' (revisa tu Gemini API Key o conexión en Llaves)."
-                        generateConceptArt && art == null -> "Estética '${pkg.name}' lista y previsualizada (arte conceptual omitido por red)."
-                        usedSources.isNotEmpty() -> "Estética '${pkg.name}' generada con ${usedSources.size} fuentes de Tavily Web y previsualizada."
-                        tavilyNotice != null -> "Estética '${pkg.name}' generada ($tavilyNotice)."
-                        else -> "Transformación lista y previsualizada: '${pkg.name}'."
+                        generateConceptArt && art == null -> "Estética '${pkg.name}' lista con ${model.id}; no se pudo generar el arte conceptual opcional."
+                        usedSources.isNotEmpty() -> "Estética '${pkg.name}' lista con ${model.id} y ${usedSources.size} fuentes de Tavily."
+                        tavilyNotice != null -> "Estética '${pkg.name}' lista con ${model.id}. $tavilyNotice"
+                        else -> "Transformación '${pkg.name}' lista con ${model.id}."
                     }
                 )
             }
@@ -783,13 +869,12 @@ class AtelierViewModel(
     }
 
     private fun parseSynthesizedPackageJson(
-        jsonStr: String,
+        o: JSONObject,
         newId: String,
         cleanPrompt: String,
         blendA: AestheticPackage?,
         blendB: AestheticPackage?
     ): AestheticPackage {
-        val o = JSONObject(jsonStr)
         fun JSONArray?.toList(): List<String> =
             if (this == null) emptyList() else (0 until length()).mapNotNull { optString(it).takeIf { s -> s.isNotBlank() } }
 
@@ -901,105 +986,6 @@ class AtelierViewModel(
                     cardCornerDp = cardCorner
                 ),
             isBuiltIn = false
-        )
-    }
-
-    private fun buildDeterministicFallbackPackage(
-        prompt: String,
-        blendA: AestheticPackage?,
-        blendB: AestheticPackage?,
-        id: String = "custom_${System.currentTimeMillis()}"
-    ): AestheticPackage {
-        val low = prompt.lowercase()
-        val catalog = AestheticCatalog.builtInPackages
-        val hashSeed = kotlin.math.abs(low.hashCode())
-        val seedBase = when {
-            blendA != null -> blendA
-            "4 colour" in low || "four color" in low || "4 color" in low || "funky season" in low || "ipod" in low -> AestheticCatalog.fourColours
-            "metro" in low || "vector" in low || "pop" in low -> AestheticCatalog.frutigerMetro
-            "aero" in low || "agua" in low || "cristal" in low || "eco" in low -> AestheticCatalog.frutigerAero
-            "kitsch" in low || "diner" in low || "50" in low || "bauhaus" in low || "retro" in low -> AestheticCatalog.americanKitsch
-            "glitter" in low || "bling" in low || "y2k" in low || "rosa" in low || "sparkle" in low -> AestheticCatalog.glitterGraphics
-            "lomo" in low || "film" in low || "analóg" in low || "35mm" in low || "cálid" in low -> AestheticCatalog.lomo
-            "vapor" in low || "synth" in low || "cyber" in low || "neón" in low || "neon" in low -> AestheticCatalog.vaporwave
-            else -> catalog[hashSeed % catalog.size]
-        }
-        val title = prompt.trim().take(36).ifBlank { "${seedBase.name} Remix" }
-        val wantsDark = "oscuro" in low || "dark" in low || "noche" in low || "neón" in low || "neon" in low || "cyber" in low || "goth" in low
-        val wantsLight = "blanco" in low || "claro" in low || "papel" in low || "minimal" in low || "luz" in low || "solar" in low
-
-        val colors = when {
-            wantsDark && !seedBase.colors.isDark -> AestheticColorTokens(
-                backgroundHex = "#090D18",
-                backgroundSecondaryHex = "#141D35",
-                surfaceHex = "#131B2E",
-                surfaceElevatedHex = "#1E2944",
-                surfaceAlpha = 0.88f,
-                primaryHex = seedBase.colors.primaryHex,
-                onPrimaryHex = "#FFFFFF",
-                secondaryHex = seedBase.colors.secondaryHex,
-                tertiaryHex = seedBase.colors.tertiaryHex,
-                textPrimaryHex = "#F8FAFC",
-                textSecondaryHex = "#94A3B8",
-                borderHex = seedBase.colors.primaryHex,
-                glowHex = seedBase.colors.secondaryHex,
-                isDark = true
-            )
-            wantsLight && seedBase.colors.isDark -> AestheticColorTokens(
-                backgroundHex = "#F9FAFB",
-                backgroundSecondaryHex = "#E5EDF8",
-                surfaceHex = "#FFFFFF",
-                surfaceElevatedHex = "#F1F5F9",
-                surfaceAlpha = 0.94f,
-                primaryHex = seedBase.colors.primaryHex,
-                onPrimaryHex = "#FFFFFF",
-                secondaryHex = blendB?.colors?.secondaryHex ?: seedBase.colors.secondaryHex,
-                tertiaryHex = seedBase.colors.tertiaryHex,
-                textPrimaryHex = "#0F172A",
-                textSecondaryHex = "#475569",
-                borderHex = "#1E293B",
-                glowHex = seedBase.colors.primaryHex,
-                isDark = false
-            )
-            blendB != null -> seedBase.colors.copy(
-                secondaryHex = blendB.colors.primaryHex,
-                tertiaryHex = blendB.colors.secondaryHex
-            )
-            else -> seedBase.colors
-        }
-
-        val fonts = when {
-            "pixel" in low -> seedBase.typography.copy(displayFont = OrbitFontChoice.SILKSCREEN)
-            "terminal" in low || "mono" in low || "código" in low -> seedBase.typography.copy(displayFont = OrbitFontChoice.JETBRAINS_MONO)
-            "editorial" in low || "revista" in low -> seedBase.typography.copy(displayFont = OrbitFontChoice.DM_SERIF_DISPLAY)
-            "solar" in low || "natur" in low || "orgánic" in low -> seedBase.typography.copy(displayFont = OrbitFontChoice.FREDOKA)
-            else -> seedBase.typography
-        }
-
-        val resolvedFrame = when {
-            "brutal" in low || "0dp" in low -> AestheticFrameStyle.BRUTALIST_INK_BLOCK
-            "win95" in low || "windows" in low || "crt" in low || "bevel" in low -> AestheticFrameStyle.RETRO_OS_BEVEL
-            "lomo" in low || "35mm" in low || "film" in low -> AestheticFrameStyle.LOMO_FILM_STRIP
-            "glitter" in low || "bling" in low || "y2k" in low -> AestheticFrameStyle.GLITTER_Y2K_BLING
-            "diner" in low || "kitsch" in low || "cromo" in low -> AestheticFrameStyle.KITSCH_DINER_CHROME
-            "metro" in low || "vector" in low -> AestheticFrameStyle.METRO_VECTOR_POP
-            "aero" in low || "gel" in low || "agua" in low -> AestheticFrameStyle.AERO_AQUA_GLASS
-            else -> seedBase.frameStyle
-        }
-
-        return enforceAestheticCoherence(
-            seedBase.copy(
-                id = id,
-                name = title.replaceFirstChar { it.uppercase() },
-                subtitle = "Síntesis local · ${prompt.take(90)}",
-                era = "Atelier Local",
-                heroDrawableKey = "",
-                customWallpaperUri = "",
-                colors = colors,
-                typography = fonts,
-                frameStyle = resolvedFrame,
-                isBuiltIn = false
-            )
         )
     }
 

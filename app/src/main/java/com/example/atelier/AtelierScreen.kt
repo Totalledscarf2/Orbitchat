@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.network.SecretsConfig
 import com.example.customization.AtelierPillarSettings
+import com.example.intelligence.ModelCatalogDialog
 import com.example.wallpapers.AtelierStyleRegistry
 import com.example.wallpapers.WallpaperAspectPreset
 import com.example.wallpapers.WallpaperLiveCanvas
@@ -104,6 +105,27 @@ fun AtelierScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val savedPackages by viewModel.savedPackages.collectAsStateWithLifecycle()
     val activeAesthetic by viewModel.activeAesthetic.collectAsStateWithLifecycle()
+    val generationModels by viewModel.generationModels.collectAsStateWithLifecycle()
+    var showModelPicker by rememberSaveable { mutableStateOf(false) }
+    val openModelPicker: () -> Unit = {
+        showModelPicker = true
+        viewModel.refreshGenerationModels()
+    }
+
+    if (showModelPicker) {
+        ModelCatalogDialog(
+            models = generationModels,
+            selectedModel = uiState.selectedGenerationModel,
+            isRefreshing = uiState.isRefreshingModels,
+            statusMessage = uiState.modelCatalogMessage,
+            onRefresh = viewModel::refreshGenerationModels,
+            onSelect = { model ->
+                viewModel.selectGenerationModel(model)
+                showModelPicker = false
+            },
+            onDismiss = { showModelPicker = false }
+        )
+    }
 
     // 0=Explorar, 1=Investigar, 2=Estudio (Auto / Manual / Híbrida), 3=Mi Atelier
     var activeTab by rememberSaveable { mutableIntStateOf(0) }
@@ -252,12 +274,13 @@ fun AtelierScreen(
                 },
                 onRemoveImage = viewModel::removeReferenceImage,
                 onResearch = viewModel::researchAesthetic,
+                onChooseGenerationModel = openModelPicker,
                 onMaterialize = { dossier ->
                     viewModel.synthesizeAestheticPackage(
                         description = "Materializa '${dossier.topic}': ${dossier.visualCharacteristics}. ${dossier.aiCreativeInterpretation}",
                         blendBaseAestheticA = null,
                         blendBaseAestheticB = null,
-                        generateConceptArt = true,
+                        generateConceptArt = false,
                         useWebTavily = dossier.sources.isEmpty() && SecretsConfig.isTavilyConfigured
                     )
                     studioModality = StudioModality.HYBRID
@@ -274,6 +297,7 @@ fun AtelierScreen(
                     imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
                 onRemoveImage = viewModel::removeReferenceImage,
+                onChooseGenerationModel = openModelPicker,
                 onSynthesize = { desc, baseA, baseB, genArt, coherence, useTavily ->
                     viewModel.synthesizeAestheticPackage(
                         description = desc,
@@ -661,11 +685,35 @@ private fun ExploreAestheticsTab(
 }
 
 @Composable
+internal fun AtelierModelPickerButton(uiState: AtelierUiState, onClick: () -> Unit, accent: Color) {
+    val model = uiState.selectedGenerationModel
+    val colors = LocalOrbitAesthetic.current.colors
+    OrbitActionButton(
+        text = "Elegir modelo de Atelier",
+        icon = Icons.Default.Search,
+        enabled = !uiState.isResearching && !uiState.isSynthesizing,
+        onClick = onClick,
+        accent = accent,
+        modifier = Modifier.fillMaxWidth().testTag("atelier_model_picker")
+    )
+    if (model != null) {
+        Spacer(Modifier.height(4.dp))
+        val provider = if (model.provider == "openrouter") "OpenRouter" else "Gemini"
+        Text(
+            text = "${model.name} · $provider\n${model.id}",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary
+        )
+    }
+}
+
+@Composable
 private fun ResearchAestheticsTab(
     uiState: AtelierUiState,
     onPickImage: () -> Unit,
     onRemoveImage: (Int) -> Unit,
     onResearch: (String, Boolean) -> Unit,
+    onChooseGenerationModel: () -> Unit,
     onMaterialize: (AestheticResearchDossier) -> Unit,
     accent: Color,
     modifier: Modifier = Modifier
@@ -691,6 +739,8 @@ private fun ResearchAestheticsTab(
                     color = c.textSecondary
                 )
                 Spacer(Modifier.height(10.dp))
+                AtelierModelPickerButton(uiState, onChooseGenerationModel, accent)
+                Spacer(Modifier.height(8.dp))
                 OrbitAdaptiveTextField(
                     value = topic,
                     onValueChange = { topic = it },
@@ -737,7 +787,8 @@ private fun ResearchAestheticsTab(
                 OrbitActionButton(
                     text = if (uiState.isResearching) "Investigando fuentes..." else "Investigar estética",
                     icon = Icons.Default.Search,
-                    enabled = topic.isNotBlank() && !uiState.isResearching,
+                    enabled = topic.isNotBlank() && uiState.selectedGenerationModel != null &&
+                        !uiState.isResearching && !uiState.isSynthesizing,
                     onClick = { onResearch(topic, useTavily) },
                     accent = accent,
                     modifier = Modifier.fillMaxWidth().testTag("atelier_research_submit")
@@ -786,6 +837,7 @@ private fun ResearchAestheticsTab(
                         text = "Materializar en Estudio 10D",
                         icon = Icons.Default.AutoAwesome,
                         onClick = { onMaterialize(dossier) },
+                        enabled = uiState.selectedGenerationModel != null && !uiState.isResearching && !uiState.isSynthesizing,
                         accent = accent,
                         modifier = Modifier.fillMaxWidth()
                     )

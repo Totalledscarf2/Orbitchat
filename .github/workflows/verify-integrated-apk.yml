@@ -1,0 +1,95 @@
+name: Orbitchat 1.0.1 verification
+run-name: Orbitchat 1.0.1 verification
+
+on:
+  push:
+    branches: [ feature/orbitchat-integrated-apk ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Restore or generate debug.keystore
+        run: |
+          if [ ! -s debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore || rm -f debug.keystore
+          fi
+          if [ ! -s debug.keystore ]; then
+            echo "::notice::debug.keystore.base64 no encontrado; generando debug.keystore estándar con keytool."
+            keytool -genkeypair -noprompt \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          ls -lh debug.keystore
+
+      - name: Restore optional app/google-services.json from Secret
+        env:
+          GOOGLE_SERVICES_SECRET: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_VAR: ${{ vars.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            RAW_JSON=""
+            if [ -n "$GOOGLE_SERVICES_SECRET" ]; then
+              RAW_JSON="$GOOGLE_SERVICES_SECRET"
+            elif [ -n "$GOOGLE_SERVICES_VAR" ]; then
+              RAW_JSON="$GOOGLE_SERVICES_VAR"
+            fi
+            if [ -n "$RAW_JSON" ]; then
+              if printf '%s' "$RAW_JSON" | python3 -m json.tool >/dev/null 2>&1; then
+                printf '%s' "$RAW_JSON" > app/google-services.json
+                echo "app/google-services.json restaurado desde Secret."
+              else
+                echo "::warning::GOOGLE_SERVICES_JSON existe pero no es JSON válido; se omitirá y la app compilará sin él."
+              fi
+            else
+              echo "::notice::Compilando sin app/google-services.json. Configura tus API keys y Client IDs dentro de ORBIT en el apartado Llaves."
+            fi
+          fi
+
+      - name: Build Debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --max-workers=2 --console=plain -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"
+
+      - name: Verify routing, Spotify sync and launcher branding
+        run: |
+          ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --console=plain -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8" --tests '*GeminiModelWireTest' --tests '*OpenRouterWireTest' --tests '*SpotifyPlaybackSyncTest' --tests '*ExampleRobolectricTest'
+
+      - name: Verify APK metadata
+        run: |
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -1)"
+          "$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk > /tmp/orbitchat-badging.txt
+          grep -F "versionCode='2' versionName='1.0.1'" /tmp/orbitchat-badging.txt
+          grep -F "application-label:'Orbitchat'" /tmp/orbitchat-badging.txt
+          grep -F "launchable-activity:" /tmp/orbitchat-badging.txt
+          "$AAPT" dump resources app/build/outputs/apk/debug/app-debug.apk > /tmp/orbitchat-resources.txt
+          grep -F 'mipmap/ic_orbitchat' /tmp/orbitchat-resources.txt
+
+      - name: Name the Orbitchat APK
+        run: install -D app/build/outputs/apk/debug/app-debug.apk dist/Orbitchat.apk
+
+      - name: Upload Orbitchat APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Orbitchat-APK
+          path: dist/Orbitchat.apk
+          if-no-files-found: error

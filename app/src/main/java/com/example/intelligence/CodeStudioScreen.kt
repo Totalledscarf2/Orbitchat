@@ -71,6 +71,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +105,7 @@ import com.example.atelier.chipShape
 import com.example.core.local.OrbitCodeApp
 import com.example.core.local.OrbitCodeAppVersion
 import com.example.core.network.AiModelDescriptor
+import com.example.core.network.SecretsConfig
 import com.example.customization.LocalOrbitProfile
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -112,7 +114,7 @@ import java.util.Locale
 @Composable
 fun CodeStudioScreen(
     viewModel: CodeStudioViewModel,
-    onRefreshCatalog: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onRefreshCatalog: () -> Unit,
     onOpenChat: () -> Unit,
     onOpenLab: () -> Unit,
     modifier: Modifier = Modifier
@@ -131,7 +133,7 @@ fun CodeStudioScreen(
         savedApps.firstOrNull { it.id == uiState.selectedAppId }
     }
 
-    var showModelDialog by remember { mutableStateOf(false) }
+    var showModelDialog by rememberSaveable { mutableStateOf(false) }
     var appToDelete by remember { mutableStateOf<OrbitCodeApp?>(null) }
 
     val importHtmlLauncher = rememberLauncherForActivityResult(
@@ -217,12 +219,13 @@ fun CodeStudioScreen(
     }
 
     if (showModelDialog) {
+        LaunchedEffect(viewModel) { viewModel.refreshModelCatalog() }
         ModelCatalogDialog(
             models = models,
             selectedModel = uiState.selectedModel,
-            isRefreshing = false,
-            statusMessage = null,
-            onRefresh = onRefreshCatalog,
+            isRefreshing = uiState.isRefreshingCatalog,
+            statusMessage = uiState.catalogMessage,
+            onRefresh = { viewModel.refreshModelCatalog(force = true) },
             onSelect = {
                 viewModel.selectModel(it)
                 showModelDialog = false
@@ -253,6 +256,57 @@ fun CodeStudioScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun CodeStudioModelControl(
+    purpose: String,
+    model: AiModelDescriptor?,
+    enabled: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val aes = LocalOrbitAesthetic.current
+    val c = aes.colors
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.fillMaxWidth(),
+        shape = aes.cardShape(),
+        border = BorderStroke(1.dp, accent.copy(alpha = .6f)),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(purpose, color = c.textSecondary, style = MaterialTheme.typography.labelSmall)
+                Text(
+                    model?.name ?: "Buscar y elegir un modelo",
+                    color = c.textPrimary,
+                    style = MaterialTheme.typography.titleSmall
+                )
+                if (model != null) {
+                    val providerLabel = when (model.provider) {
+                        "openrouter" -> "OpenRouter"
+                        "firebase_ai" -> if (SecretsConfig.isGeminiConfigured) "Gemini · clave propia" else "Gemini · Firebase"
+                        else -> model.provider
+                    }
+                    Text(providerLabel, color = accent, style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        model.id,
+                        color = c.textSecondary,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace)
+                    )
+                }
+            }
+            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+        }
     }
 }
 
@@ -379,42 +433,27 @@ private fun CodeStudioHomeContent(
         // Section 1: "Crear nueva app" (Google AI Studio prompt builder)
         item {
             OrbitPanel(accentColor = accent) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (aes.typography.uppercaseHeaders) "CREAR NUEVA APP" else "Crear nueva app",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = c.textPrimary
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(aes.chipShape())
-                            .background(accent.copy(alpha = 0.14f))
-                            .border(1.dp, accent.copy(alpha = 0.45f), aes.chipShape())
-                            .clickable(role = Role.Button, onClick = onPickModel)
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = uiState.selectedModel.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Cambiar modelo", tint = accent, modifier = Modifier.size(14.dp))
-                    }
-                }
+                Text(
+                    text = if (aes.typography.uppercaseHeaders) "CREAR NUEVA APP" else "Crear nueva app",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = c.textPrimary
+                )
 
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = "Describe lo que quieres construir. ORBIT genera el código completo, abre la vista previa en vivo y guarda tu proyecto en Mis Apps.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = c.textSecondary
+                )
+
+                Spacer(Modifier.height(10.dp))
+                CodeStudioModelControl(
+                    purpose = "Modelo para generar",
+                    model = uiState.selectedModel,
+                    enabled = !uiState.isGenerating,
+                    accent = accent,
+                    onClick = onPickModel,
+                    modifier = Modifier.testTag("code_studio_create_model_picker")
                 )
 
                 Spacer(Modifier.height(10.dp))
@@ -489,7 +528,7 @@ private fun CodeStudioHomeContent(
                 OrbitActionButton(
                     text = if (uiState.isGenerating) "Construyendo app..." else "Crear app",
                     icon = Icons.Default.AutoAwesome,
-                    enabled = promptDraft.isNotBlank() && !uiState.isGenerating,
+                    enabled = promptDraft.isNotBlank() && uiState.selectedModel != null && !uiState.isGenerating,
                     onClick = { onCreateApp(promptDraft) },
                     accent = accent,
                     modifier = Modifier.fillMaxWidth().testTag("code_studio_create_button")
@@ -709,7 +748,7 @@ private fun CodeAppWorkspaceContent(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "v${app.versions.size.coerceAtLeast(1)} · ${uiState.selectedModel.name} (toca para renombrar)",
+                        text = "v${app.versions.size.coerceAtLeast(1)} · ${app.modelName} (toca para renombrar)",
                         style = MaterialTheme.typography.labelSmall,
                         color = accent,
                         maxLines = 1,
@@ -717,9 +756,6 @@ private fun CodeAppWorkspaceContent(
                     )
                 }
 
-                IconButton(onClick = onPickModel) {
-                    Icon(Icons.Default.AutoAwesome, contentDescription = "Cambiar modelo", tint = accent)
-                }
                 IconButton(onClick = onExportHtml) {
                     Icon(Icons.Default.Download, contentDescription = "Exportar archivo HTML", tint = c.secondary)
                 }
@@ -821,6 +857,16 @@ private fun CodeAppWorkspaceContent(
 
         Spacer(Modifier.height(6.dp))
 
+        CodeStudioModelControl(
+            purpose = "Modelo para aplicar cambios",
+            model = uiState.selectedModel,
+            enabled = !uiState.isGenerating,
+            accent = accent,
+            onClick = onPickModel,
+            modifier = Modifier.testTag("code_studio_iterate_model_picker")
+        )
+        Spacer(Modifier.height(6.dp))
+
         // Bottom persistent Google AI Studio prompt iterator
         Row(
             modifier = Modifier
@@ -856,7 +902,7 @@ private fun CodeAppWorkspaceContent(
                 )
             }
 
-            val canSend = iterateDraft.isNotBlank() && !uiState.isGenerating
+            val canSend = iterateDraft.isNotBlank() && uiState.selectedModel != null && !uiState.isGenerating
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()

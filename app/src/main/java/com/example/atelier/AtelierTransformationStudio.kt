@@ -98,7 +98,8 @@ fun AtelierTransformationStudio(
     onSaveDraft: (AestheticPackage) -> Unit,
     onSaveAndInstall: (AestheticPackage) -> Unit,
     accent: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onChooseGenerationModel: () -> Unit = {}
 ) {
     val aes = LocalOrbitAesthetic.current
     val c = aes.colors
@@ -182,6 +183,9 @@ fun AtelierTransformationStudio(
                     )
                     Spacer(Modifier.height(10.dp))
 
+                    AtelierModelPickerButton(uiState, onChooseGenerationModel, accent)
+                    Spacer(Modifier.height(8.dp))
+
                     if (selectedModality == StudioModality.HYBRID) {
                         OrbitAdaptiveTextField(
                             value = refineInput,
@@ -194,7 +198,8 @@ fun AtelierTransformationStudio(
                         OrbitActionButton(
                             text = if (uiState.isSynthesizing) "Refinando con IA..." else "Refinar '${editing.name}' con IA",
                             icon = Icons.Default.AutoFixHigh,
-                            enabled = refineInput.isNotBlank() && !uiState.isSynthesizing,
+                            enabled = refineInput.isNotBlank() && uiState.selectedGenerationModel != null &&
+                                !uiState.isSynthesizing && !uiState.isResearching,
                             onClick = {
                                 val txt = refineInput
                                 refineInput = ""
@@ -287,7 +292,12 @@ fun AtelierTransformationStudio(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Generar arte conceptual (Nano Banana)", style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
+                        Text(
+                            "Arte conceptual opcional · Gemini Nano Banana 3 (modelo de imagen separado)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = c.textSecondary,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
                         Switch(checked = genArt, onCheckedChange = { genArt = it })
                     }
                     if (uiState.referenceImages.isNotEmpty()) {
@@ -297,7 +307,8 @@ fun AtelierTransformationStudio(
                     OrbitActionButton(
                         text = if (uiState.isSynthesizing) "Investigando y sintetizando..." else "Generar Nueva Propuesta",
                         icon = Icons.Default.AutoAwesome,
-                        enabled = (prompt.isNotBlank() || uiState.referenceImages.isNotEmpty()) && !uiState.isSynthesizing,
+                        enabled = (prompt.isNotBlank() || uiState.referenceImages.isNotEmpty()) &&
+                            uiState.selectedGenerationModel != null && !uiState.isSynthesizing && !uiState.isResearching,
                         onClick = { onSynthesize(prompt, baseA, baseB, genArt, autoCoherence, useWebTavily && integrationStatus.tavilyConfigured) },
                         accent = accent,
                         modifier = Modifier.fillMaxWidth().testTag("atelier_create_submit")

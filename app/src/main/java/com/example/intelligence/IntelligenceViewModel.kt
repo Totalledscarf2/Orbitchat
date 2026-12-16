@@ -15,11 +15,11 @@ import com.example.core.firebase.IntelligenceConversation
 import com.example.core.firebase.IntelligenceMessage
 import com.example.core.firebase.OrbitUserProfile
 import com.example.core.firebase.SearchTokenLog
-import com.example.core.local.CachedAiModelEntity
 import com.example.core.local.MemoryCategory
 import com.example.core.local.SmartMemoryConfig
 import com.example.core.local.SmartMemoryEntry
 import com.example.core.network.AiModelDescriptor
+import com.example.core.network.firebaseGeminiModels
 import com.example.core.network.SecretsConfig
 import com.example.core.network.TavilyExecutionResult
 import com.example.core.network.TavilySearchMode
@@ -29,6 +29,8 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -84,47 +86,7 @@ data class IntelligenceUiState(
     val lastFailedPrompt: String? = null
 )
 
-val builtInGeminiModels = listOf(
-    AiModelDescriptor(
-        id = "gemini-4-hydrogen",
-        name = "Gemini 4 Hydrogen",
-        provider = "firebase_ai",
-        description = "Modelo insignia equilibrado de alta inteligencia, razonamiento rápido y visión multimodal nativa sin clave externa.",
-        contextLength = 1_000_000,
-        promptPricePerMillion = 0.0,
-        completionPricePerMillion = 0.0,
-        supportsVision = true,
-        supportsFiles = true,
-        supportsTools = true,
-        modalityLabel = "text+image->text"
-    ),
-    AiModelDescriptor(
-        id = "gemini-3.5-flash-lite",
-        name = "Gemini 3.5 Flash-Lite",
-        provider = "firebase_ai",
-        description = "Modelo ultrarrápido de baja latencia ideal para respuestas inmediatas y resúmenes.",
-        contextLength = 1_000_000,
-        promptPricePerMillion = 0.0,
-        completionPricePerMillion = 0.0,
-        supportsVision = true,
-        supportsFiles = true,
-        supportsTools = false,
-        modalityLabel = "text+image->text"
-    ),
-    AiModelDescriptor(
-        id = "gemini-3.8-flash",
-        name = "Gemini 3.8 Flash",
-        provider = "firebase_ai",
-        description = "Modelo multimodal versátil de alto rendimiento para síntesis analítica.",
-        contextLength = 1_000_000,
-        promptPricePerMillion = 0.0,
-        completionPricePerMillion = 0.0,
-        supportsVision = true,
-        supportsFiles = true,
-        supportsTools = true,
-        modalityLabel = "text+image->text"
-    )
-)
+val builtInGeminiModels = firebaseGeminiModels
 
 class IntelligenceViewModel(
     private val container: OrbitContainer,
@@ -135,6 +97,18 @@ class IntelligenceViewModel(
     val uiState: StateFlow<IntelligenceUiState> = _uiState.asStateFlow()
 
     private var generationJob: Job? = null
+    private var replacingAssistant = false
+    private var assistantCommitStarted = false
+    private var generationModel: AiModelDescriptor? = null
+    private var recentTurn: RecentTurn? = null
+
+    private data class RecentTurn(
+        val conversationId: String,
+        val displayText: String,
+        val prompt: String,
+        val images: List<Bitmap>,
+        val documents: List<OrbitDocumentAttachment>
+    )
 
     val isSignedIn: Boolean get() = !currentUserId.isNullOrBlank()
 
@@ -169,27 +143,8 @@ class IntelligenceViewModel(
         )
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val catalogModels: StateFlow<List<AiModelDescriptor>> =
-        container.localDb.aiModelDao().observeAll()
-            .map { cached ->
-                val openRouterList = cached.map {
-                    AiModelDescriptor(
-                        id = it.id,
-                        name = it.name,
-                        provider = it.provider,
-                        description = it.description,
-                        contextLength = it.contextLength,
-                        promptPricePerMillion = it.promptPricePerMillion,
-                        completionPricePerMillion = it.completionPricePerMillion,
-                        supportsVision = it.supportsVision,
-                        supportsFiles = it.supportsFiles,
-                        supportsTools = it.supportsTools,
-                        modalityLabel = it.modalityLabel
-                    )
-                }
-                builtInGeminiModels + openRouterList
-            }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), builtInGeminiModels)
+    val catalogModels: StateFlow<List<AiModelDescriptor>> = container.aiModelCatalog.models
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val smartMemories: StateFlow<List<SmartMemoryEntry>> =
         container.memoryStore.memoriesFlow
@@ -232,42 +187,10 @@ class IntelligenceViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshingCatalog = true, catalogMessage = null) }
             try {
-                val models = container.openRouterClient.fetchLiveModels()
-                val now = System.currentTimeMillis()
-                val entities = models.take(180).map { m ->
-                    CachedAiModelEntity(
-                        id = m.id,
-                        name = m.name,
-                        provider = m.provider,
-                        description = m.description,
-                        contextLength = m.contextLength,
-                        promptPricePerMillion = m.promptPricePerMillion,
-                        completionPricePerMillion = m.completionPricePerMillion,
-                        supportsVision = m.supportsVision,
-                        supportsFiles = m.supportsFiles,
-                        supportsTools = m.supportsTools,
-                        modalityLabel = m.modalityLabel,
-                        updatedAtMs = now
-                    )
-                }
-                container.localDb.aiModelDao().clearProvider("openrouter")
-                container.localDb.aiModelDao().upsertAll(entities)
-                _uiState.update {
-                    it.copy(
-                        isRefreshingCatalog = false,
-                        catalogMessage = if (silent) null else "Catálogo actualizado: ${entities.size} modelos de OpenRouter."
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w("IntelligenceVM", "Failed to fetch OpenRouter catalog", e)
-                _uiState.update {
-                    it.copy(
-                        isRefreshingCatalog = false,
-                        catalogMessage = if (silent) null else "OpenRouter catálogo: ${e.localizedMessage}"
-                    )
-                }
+                val result = container.aiModelCatalog.refresh()
+                if (!silent) _uiState.update { it.copy(catalogMessage = result.message) }
+            } finally {
+                _uiState.update { it.copy(isRefreshingCatalog = false) }
             }
         }
     }
@@ -353,8 +276,21 @@ class IntelligenceViewModel(
     }
 
     fun selectConversation(conversation: IntelligenceConversation) {
-        val matchedModel = catalogModels.value.firstOrNull { it.id == conversation.modelId }
-            ?: _uiState.value.selectedModel
+        if (_uiState.value.activeConversationId != conversation.id) stopGeneration()
+        val matchedModel = catalogModels.value.firstOrNull {
+            it.id == conversation.modelId && it.provider == conversation.provider
+        } ?: builtInGeminiModels.firstOrNull {
+            it.id == conversation.modelId && it.provider == conversation.provider
+        } ?: if (conversation.modelId.isNotBlank()) {
+            AiModelDescriptor(
+                id = conversation.modelId,
+                name = conversation.modelName.ifBlank { conversation.modelId },
+                provider = conversation.provider,
+                description = "Modelo guardado en esta conversación. Actualiza el catálogo si ya no está disponible.",
+                contextLength = 0, promptPricePerMillion = 0.0, completionPricePerMillion = 0.0,
+                supportsVision = false, supportsFiles = false, supportsTools = false, modalityLabel = "text->text"
+            )
+        } else _uiState.value.selectedModel
         _uiState.update {
             it.copy(
                 activeConversationId = conversation.id,
@@ -367,6 +303,7 @@ class IntelligenceViewModel(
     }
 
     fun startNewConversation() {
+        stopGeneration()
         _uiState.update {
             it.copy(
                 activeConversationId = null,
@@ -416,9 +353,15 @@ class IntelligenceViewModel(
         val state = _uiState.value
         val partial = state.streamingText.trim()
         val convId = state.activeConversationId
-        val model = state.selectedModel
+        if (!state.isGenerating) return
+        val model = generationModel ?: state.selectedModel
+        val wasReplacing = replacingAssistant
+        val wasSaving = assistantCommitStarted
         generationJob?.cancel()
         generationJob = null
+        generationModel = null
+        replacingAssistant = false
+        assistantCommitStarted = false
         _uiState.update {
             it.copy(
                 isGenerating = false,
@@ -426,7 +369,7 @@ class IntelligenceViewModel(
                 pipelineStatus = null
             )
         }
-        if (partial.isNotBlank() && !convId.isNullOrBlank()) {
+        if (!wasReplacing && !wasSaving && partial.isNotBlank() && !convId.isNullOrBlank()) {
             val stoppedContent = "$partial\n\n_(Generación detenida)_"
             viewModelScope.launch {
                 if (currentUserId.isNullOrBlank()) {
@@ -465,10 +408,17 @@ class IntelligenceViewModel(
     }
 
     fun retryLastFailedMessage() {
-        val failed = _uiState.value.lastFailedPrompt ?: return
+        val state = _uiState.value
+        val failed = state.lastFailedPrompt ?: return
+        if (state.isGenerating) return
+        val cached = recentTurn?.takeIf { it.conversationId == state.activeConversationId && it.prompt == failed }
+        val lastUser = activeMessages.value.lastOrNull { it.role == "user" }
+        if (cached != null && lastUser?.content != cached.displayText) {
+            _uiState.update { it.copy(errorMessage = "Espera a que se sincronice el mensaje antes de reintentar.") }
+            return
+        }
         _uiState.update { it.copy(errorMessage = null, lastFailedPrompt = null) }
-        val lastMsg = activeMessages.value.lastOrNull()
-        if (lastMsg != null && lastMsg.role == "user" && lastMsg.content.trim() == failed.trim()) {
+        if (cached != null || lastUser?.content?.trim() == failed.trim()) {
             regenerateLastResponse()
         } else {
             sendMessage(failed)
@@ -480,27 +430,46 @@ class IntelligenceViewModel(
         if (state.isGenerating) return
         val convId = state.activeConversationId ?: return
         val messages = activeMessages.value
-        val lastUserMsg = messages.lastOrNull { it.role == "user" } ?: return
+        val lastUserIndex = messages.indexOfLast { it.role == "user" }
+        if (lastUserIndex < 0) return
+        val lastUserMsg = messages[lastUserIndex]
         val lastAssistantToReplace = messages.lastOrNull()?.takeIf { it.role == "assistant" && it.id.isNotBlank() }
-
-        val model = state.selectedModel
-        if (model.provider == "openrouter" && !SecretsConfig.isOpenRouterConfigured) {
-            _uiState.update {
-                it.copy(
-                    errorMessage = "OpenRouter API Key no configurada. Agrégala en el apartado Llaves o cambia a un modelo Gemini integrado."
-                )
-            }
+        val cached = recentTurn?.takeIf { it.conversationId == convId && it.displayText == lastUserMsg.content }
+        val hasNewAttachments = state.attachedImages.isNotEmpty() || state.attachedDocuments.isNotEmpty()
+        val images = if (hasNewAttachments) state.attachedImages else cached?.images.orEmpty()
+        val documents = if (hasNewAttachments) state.attachedDocuments else cached?.documents.orEmpty()
+        val originalPrompt = cached?.prompt ?: lastUserMsg.content
+        if (lastUserMsg.hasAttachment && images.isEmpty() && documents.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Vuelve a adjuntar los archivos originales antes de regenerar. La respuesta anterior sigue guardada.") }
             return
         }
 
-        val (explicitMode, cleanQuery) = detectCommandPreview(lastUserMsg.content)
-        val historyWithoutTail = if (lastAssistantToReplace != null) {
-            messages.dropLast(1).takeLast(12).map { it.role to it.content }
-        } else {
-            messages.takeLast(12).map { it.role to it.content }
+        val model = state.selectedModel
+        val validation = when {
+            model.provider == "openrouter" && !SecretsConfig.isOpenRouterConfigured ->
+                "OpenRouter API Key no configurada. Agrégala en Llaves o cambia a Gemini integrado."
+            images.isNotEmpty() && !model.supportsVision -> "${model.name} no admite adjuntos visuales."
+            documents.any { it.isPdf } && !model.supportsFiles -> "${model.name} no admite archivos PDF nativos."
+            documents.count { it.isPdf } > 2 && model.provider == "openrouter" ->
+                "OpenRouter admite hasta dos PDF por mensaje en Orbitchat."
+            else -> null
+        }
+        if (validation != null) {
+            _uiState.update { it.copy(errorMessage = validation) }
+            return
         }
 
+        if (hasNewAttachments) {
+            recentTurn = RecentTurn(convId, lastUserMsg.content, originalPrompt, images, documents)
+        }
+
+        val (explicitMode, cleanQuery) = detectCommandPreview(originalPrompt)
+        val historyWithoutTail = messages.take(lastUserIndex).takeLast(12).map { it.role to it.content }
+
         generationJob?.cancel()
+        generationModel = model
+        replacingAssistant = lastAssistantToReplace != null
+        assistantCommitStarted = false
         generationJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -511,25 +480,19 @@ class IntelligenceViewModel(
                     pipelineStatus = "Regenerando respuesta con ${model.name}..."
                 )
             }
-            if (lastAssistantToReplace != null) {
-                if (currentUserId.isNullOrBlank()) {
-                    container.intelligenceStore.deleteMessage(convId, lastAssistantToReplace.id)
-                } else {
-                    container.firestoreRepo.deleteMessage(convId, lastAssistantToReplace.id)
-                }
-            }
             executeAssistantTurn(
                 convId = convId,
-                trimmedUserPrompt = lastUserMsg.content,
+                trimmedUserPrompt = originalPrompt,
                 cleanQuery = cleanQuery,
                 explicitMode = explicitMode,
                 model = model,
-                bitmaps = emptyList(),
-                documents = emptyList(),
+                bitmaps = images,
+                documents = documents,
                 historyPairs = historyWithoutTail,
                 temperature = state.temperature,
                 maxTokens = state.maxTokens,
-                autonomousSearchEnabled = state.autonomousSearchEnabled
+                autonomousSearchEnabled = state.autonomousSearchEnabled,
+                replaceAssistantId = lastAssistantToReplace?.id
             )
         }
     }
@@ -693,6 +656,11 @@ class IntelligenceViewModel(
             return
         }
 
+        if (model.provider == "openrouter" && documents.count { it.isPdf } > 2) {
+            _uiState.update { it.copy(errorMessage = "OpenRouter admite hasta dos PDF por mensaje en Orbitchat.") }
+            return
+        }
+
         val (explicitMode, cleanQuery) = detectCommandPreview(effectivePrompt)
         if (explicitMode != null && cleanQuery.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Escribe una consulta después de ${explicitMode.command}.") }
@@ -727,7 +695,14 @@ class IntelligenceViewModel(
             if (rawTrimmed.isBlank()) docLine else "$rawTrimmed\n\n$docLine"
         }
 
+        val historyPairs = if (state.activeConversationId == null) emptyList() else {
+            activeMessages.value.takeLast(12).map { it.role to it.content }
+        }
         generationJob?.cancel()
+        generationModel = model
+        replacingAssistant = false
+        assistantCommitStarted = false
+        recentTurn = null
         generationJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -801,7 +776,7 @@ class IntelligenceViewModel(
                     ).getOrThrow()
                 }
 
-                val historyPairs = activeMessages.value.takeLast(12).map { it.role to it.content }
+                recentTurn = RecentTurn(convId, displayMessage, effectivePrompt, bitmaps, documents)
                 executeAssistantTurn(
                     convId = convId,
                     trimmedUserPrompt = effectivePrompt,
@@ -825,6 +800,8 @@ class IntelligenceViewModel(
                         streamingText = "",
                         pipelineStatus = null,
                         lastFailedPrompt = effectivePrompt,
+                        attachedImages = bitmaps,
+                        attachedDocuments = documents,
                         errorMessage = e.localizedMessage ?: "Error al procesar la solicitud."
                     )
                 }
@@ -843,8 +820,17 @@ class IntelligenceViewModel(
         historyPairs: List<Pair<String, String>>,
         temperature: Double,
         maxTokens: Int,
-        autonomousSearchEnabled: Boolean
+        autonomousSearchEnabled: Boolean,
+        replaceAssistantId: String? = null
     ) {
+        val turnJob = currentCoroutineContext()[Job]
+        val publishPartial: (String) -> Unit = { partial ->
+            _uiState.update { state ->
+                if (turnJob?.isActive == true && state.isGenerating && state.activeConversationId == convId) {
+                    state.copy(streamingText = partial)
+                } else state
+            }
+        }
         try {
             // Execute explicit Tavily search if requested
             var tavilyExec: TavilyExecutionResult? = null
@@ -920,7 +906,7 @@ class IntelligenceViewModel(
                     maxTokens = maxTokens
                 ).collect { partial ->
                     finalReply = partial
-                    _uiState.update { it.copy(streamingText = partial) }
+                    publishPartial(partial)
                 }
                 tokensDelta = ((trimmedUserPrompt.length + finalReply.length) / 4).toLong().coerceAtLeast(1L)
             } else {
@@ -935,8 +921,13 @@ class IntelligenceViewModel(
                     maxTokens = maxTokens,
                     allowAutonomousTavilyTool = explicitMode == null && autonomousSearchEnabled,
                     canAffordSearchTokens = { needed -> remaining >= needed },
-                    onToolStatus = { status -> _uiState.update { it.copy(pipelineStatus = status) } },
-                    systemPrompt = composedSystemPrompt
+                    onToolStatus = { status ->
+                        if (turnJob?.isActive == true) _uiState.update { state ->
+                            if (state.isGenerating && state.activeConversationId == convId) state.copy(pipelineStatus = status) else state
+                        }
+                    },
+                    systemPrompt = composedSystemPrompt,
+                    onPartialText = publishPartial
                 )
                 finalReply = result.content
                 tokensDelta = result.totalTokens.toLong()
@@ -956,8 +947,12 @@ class IntelligenceViewModel(
                 }
             }
 
+            currentCoroutineContext().ensureActive()
+            if (finalReply.isBlank()) throw IllegalStateException("El modelo no devolvió texto. Puedes reintentar.")
             val sourcesJson = encodeSourcesJson(tavilyExec?.sources.orEmpty())
             val finalMode = tavilyExec?.mode?.firestoreMode ?: "none"
+            assistantCommitStarted = true
+            _uiState.update { it.copy(pipelineStatus = "Guardando respuesta…") }
 
             if (currentUserId.isNullOrBlank()) {
                 container.intelligenceStore.appendMessage(
@@ -972,7 +967,8 @@ class IntelligenceViewModel(
                     sourcesJson = sourcesJson,
                     hasAttachment = false,
                     tokensDelta = tokensDelta,
-                    costDeltaUsd = costDelta
+                    costDeltaUsd = costDelta,
+                    replaceAssistantId = replaceAssistantId
                 )
             } else {
                 container.firestoreRepo.appendMessageAndUpdateConversation(
@@ -987,7 +983,8 @@ class IntelligenceViewModel(
                     sourcesJson = sourcesJson,
                     hasAttachment = false,
                     tokensDelta = tokensDelta,
-                    costDeltaUsd = costDelta
+                    costDeltaUsd = costDelta,
+                    replaceAssistantId = replaceAssistantId
                 ).getOrThrow()
             }
 

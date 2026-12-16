@@ -14,6 +14,7 @@ import com.example.core.local.SingulusLocalStore
 import com.example.core.local.SmartMemoryLocalStore
 import com.example.core.local.WallpaperLibraryStore
 import com.example.core.network.OpenRouterClient
+import com.example.core.network.OrbitModelCatalog
 import com.example.core.network.SecretsConfig
 import com.example.core.network.SpotifyRepository
 import com.example.core.network.TavilyClient
@@ -35,5 +36,6 @@ class OrbitContainer(context: Context) {
     val geminiAi: GeminiAiService by lazy { GeminiAiService() }
     val tavilyClient: TavilyClient by lazy { TavilyClient() }
     val openRouterClient: OpenRouterClient by lazy { OpenRouterClient(tavilyClient) }
+    val aiModelCatalog: OrbitModelCatalog by lazy { OrbitModelCatalog(geminiAi, openRouterClient, localDb.aiModelDao()) }
     val spotifyRepo: SpotifyRepository by lazy { SpotifyRepository(appContext) }
 }

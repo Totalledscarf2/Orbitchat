@@ -316,8 +316,10 @@ class IntelligenceLocalStore(context: Context) {
         sourcesJson: String,
         hasAttachment: Boolean,
         tokensDelta: Long,
-        costDeltaUsd: Double
+        costDeltaUsd: Double,
+        replaceAssistantId: String? = null
     ) {
+        require(replaceAssistantId == null || role == "assistant")
         val msg = IntelligenceMessage(
             id = "msg_${System.currentTimeMillis()}_${(100..999).random()}",
             userId = "local_guest",
@@ -331,7 +333,13 @@ class IntelligenceLocalStore(context: Context) {
         )
         appContext.intelligenceDataStore.edit { prefs ->
             val currentMsgs = parseMessages(prefs[keyMessages])
-            val updatedMsgs = (currentMsgs + (conversationId to msg)).takeLast(400)
+            val keep = if (replaceAssistantId == null) currentMsgs else {
+                require(currentMsgs.any { (cid, m) -> cid == conversationId && m.id == replaceAssistantId && m.role == "assistant" }) {
+                    "La respuesta anterior ya no está disponible para reemplazar."
+                }
+                currentMsgs.filterNot { (cid, m) -> cid == conversationId && m.id == replaceAssistantId }
+            }
+            val updatedMsgs = (keep + (conversationId to msg)).takeLast(400)
             prefs[keyMessages] = JSONArray(updatedMsgs.map { (cid, m) -> msgToJson(cid, m) }).toString()
 
             val currentConvs = parseConversations(prefs[keyConversations])
@@ -342,7 +350,7 @@ class IntelligenceLocalStore(context: Context) {
                         modelName = modelName,
                         provider = provider,
                         lastMessagePreview = content.take(140),
-                        messageCount = c.messageCount + 1L,
+                        messageCount = c.messageCount + if (replaceAssistantId == null) 1L else 0L,
                         totalTokensUsed = c.totalTokensUsed + tokensDelta,
                         estimatedCostUsd = c.estimatedCostUsd + costDeltaUsd
                     )
