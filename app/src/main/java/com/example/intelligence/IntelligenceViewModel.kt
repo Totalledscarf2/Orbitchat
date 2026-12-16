@@ -15,11 +15,11 @@ import com.example.core.firebase.IntelligenceConversation
 import com.example.core.firebase.IntelligenceMessage
 import com.example.core.firebase.OrbitUserProfile
 import com.example.core.firebase.SearchTokenLog
-import com.example.core.local.CachedAiModelEntity
 import com.example.core.local.MemoryCategory
 import com.example.core.local.SmartMemoryConfig
 import com.example.core.local.SmartMemoryEntry
 import com.example.core.network.AiModelDescriptor
+import com.example.core.network.firebaseGeminiModels
 import com.example.core.network.SecretsConfig
 import com.example.core.network.TavilyExecutionResult
 import com.example.core.network.TavilySearchMode
@@ -86,47 +86,7 @@ data class IntelligenceUiState(
     val lastFailedPrompt: String? = null
 )
 
-val builtInGeminiModels = listOf(
-    AiModelDescriptor(
-        id = "gemini-4-hydrogen",
-        name = "Gemini 4 Hydrogen",
-        provider = "firebase_ai",
-        description = "Modelo insignia equilibrado de alta inteligencia, razonamiento rápido y visión multimodal nativa sin clave externa.",
-        contextLength = 1_000_000,
-        promptPricePerMillion = 0.0,
-        completionPricePerMillion = 0.0,
-        supportsVision = true,
-        supportsFiles = true,
-        supportsTools = true,
-        modalityLabel = "text+image->text"
-    ),
-    AiModelDescriptor(
-        id = "gemini-3.5-flash-lite",
-        name = "Gemini 3.5 Flash-Lite",
-        provider = "firebase_ai",
-        description = "Modelo ultrarrápido de baja latencia ideal para respuestas inmediatas y resúmenes.",
-        contextLength = 1_000_000,
-        promptPricePerMillion = 0.0,
-        completionPricePerMillion = 0.0,
-        supportsVision = true,
-        supportsFiles = true,
-        supportsTools = false,
-        modalityLabel = "text+image->text"
-    ),
-    AiModelDescriptor(
-        id = "gemini-3.8-flash",
-        name = "Gemini 3.8 Flash",
-        provider = "firebase_ai",
-        description = "Modelo multimodal versátil de alto rendimiento para síntesis analítica.",
-        contextLength = 1_000_000,
-        promptPricePerMillion = 0.0,
-        completionPricePerMillion = 0.0,
-        supportsVision = true,
-        supportsFiles = true,
-        supportsTools = true,
-        modalityLabel = "text+image->text"
-    )
-)
+val builtInGeminiModels = firebaseGeminiModels
 
 class IntelligenceViewModel(
     private val container: OrbitContainer,
@@ -183,27 +143,8 @@ class IntelligenceViewModel(
         )
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val catalogModels: StateFlow<List<AiModelDescriptor>> =
-        container.localDb.aiModelDao().observeAll()
-            .map { cached ->
-                val openRouterList = cached.map {
-                    AiModelDescriptor(
-                        id = it.id,
-                        name = it.name,
-                        provider = it.provider,
-                        description = it.description,
-                        contextLength = it.contextLength,
-                        promptPricePerMillion = it.promptPricePerMillion,
-                        completionPricePerMillion = it.completionPricePerMillion,
-                        supportsVision = it.supportsVision,
-                        supportsFiles = it.supportsFiles,
-                        supportsTools = it.supportsTools,
-                        modalityLabel = it.modalityLabel
-                    )
-                }
-                builtInGeminiModels + openRouterList
-            }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), builtInGeminiModels)
+    val catalogModels: StateFlow<List<AiModelDescriptor>> = container.aiModelCatalog.models
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val smartMemories: StateFlow<List<SmartMemoryEntry>> =
         container.memoryStore.memoriesFlow
@@ -246,42 +187,10 @@ class IntelligenceViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshingCatalog = true, catalogMessage = null) }
             try {
-                val models = container.openRouterClient.fetchLiveModels()
-                val now = System.currentTimeMillis()
-                val entities = models.map { m ->
-                    CachedAiModelEntity(
-                        id = m.id,
-                        name = m.name,
-                        provider = m.provider,
-                        description = m.description,
-                        contextLength = m.contextLength,
-                        promptPricePerMillion = m.promptPricePerMillion,
-                        completionPricePerMillion = m.completionPricePerMillion,
-                        supportsVision = m.supportsVision,
-                        supportsFiles = m.supportsFiles,
-                        supportsTools = m.supportsTools,
-                        modalityLabel = m.modalityLabel,
-                        updatedAtMs = now
-                    )
-                }
-                if (entities.isEmpty()) throw IllegalStateException("OpenRouter devolvió un catálogo vacío; se conservó la lista anterior.")
-                container.localDb.aiModelDao().replaceProvider("openrouter", entities)
-                _uiState.update {
-                    it.copy(
-                        isRefreshingCatalog = false,
-                        catalogMessage = if (silent) null else "Catálogo actualizado: ${entities.size} modelos de OpenRouter."
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w("IntelligenceVM", "Failed to fetch OpenRouter catalog", e)
-                _uiState.update {
-                    it.copy(
-                        isRefreshingCatalog = false,
-                        catalogMessage = if (silent) null else "OpenRouter catálogo: ${e.localizedMessage}"
-                    )
-                }
+                val result = container.aiModelCatalog.refresh()
+                if (!silent) _uiState.update { it.copy(catalogMessage = result.message) }
+            } finally {
+                _uiState.update { it.copy(isRefreshingCatalog = false) }
             }
         }
     }
@@ -368,8 +277,20 @@ class IntelligenceViewModel(
 
     fun selectConversation(conversation: IntelligenceConversation) {
         if (_uiState.value.activeConversationId != conversation.id) stopGeneration()
-        val matchedModel = catalogModels.value.firstOrNull { it.id == conversation.modelId }
-            ?: _uiState.value.selectedModel
+        val matchedModel = catalogModels.value.firstOrNull {
+            it.id == conversation.modelId && it.provider == conversation.provider
+        } ?: builtInGeminiModels.firstOrNull {
+            it.id == conversation.modelId && it.provider == conversation.provider
+        } ?: if (conversation.modelId.isNotBlank()) {
+            AiModelDescriptor(
+                id = conversation.modelId,
+                name = conversation.modelName.ifBlank { conversation.modelId },
+                provider = conversation.provider,
+                description = "Modelo guardado en esta conversación. Actualiza el catálogo si ya no está disponible.",
+                contextLength = 0, promptPricePerMillion = 0.0, completionPricePerMillion = 0.0,
+                supportsVision = false, supportsFiles = false, supportsTools = false, modalityLabel = "text->text"
+            )
+        } else _uiState.value.selectedModel
         _uiState.update {
             it.copy(
                 activeConversationId = conversation.id,

@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.example.atelier.LocalOrbitAesthetic
 import com.example.atelier.OrbitPanel
 import com.example.core.network.AiModelDescriptor
+import com.example.core.network.SecretsConfig
 import org.json.JSONArray
 import java.text.Normalizer
 import java.text.NumberFormat
@@ -71,7 +72,7 @@ private fun encodeModelOrder(ids: List<String>): String =
 private fun AiModelDescriptor.modelProviderLabel(): String =
     when (provider) {
         "openrouter" -> "OpenRouter · ${id.substringBefore('/')}"
-        "firebase_ai" -> "Gemini integrado"
+        "firebase_ai" -> if (SecretsConfig.isGeminiConfigured) "Gemini · clave propia" else "Gemini · Firebase"
         else -> provider
     }
 

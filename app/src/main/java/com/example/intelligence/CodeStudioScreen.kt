@@ -105,6 +105,7 @@ import com.example.atelier.chipShape
 import com.example.core.local.OrbitCodeApp
 import com.example.core.local.OrbitCodeAppVersion
 import com.example.core.network.AiModelDescriptor
+import com.example.core.network.SecretsConfig
 import com.example.customization.LocalOrbitProfile
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -293,7 +294,7 @@ private fun CodeStudioModelControl(
                 if (model != null) {
                     val providerLabel = when (model.provider) {
                         "openrouter" -> "OpenRouter"
-                        "firebase_ai" -> "Gemini integrado"
+                        "firebase_ai" -> if (SecretsConfig.isGeminiConfigured) "Gemini · clave propia" else "Gemini · Firebase"
                         else -> model.provider
                     }
                     Text(providerLabel, color = accent, style = MaterialTheme.typography.labelSmall)
