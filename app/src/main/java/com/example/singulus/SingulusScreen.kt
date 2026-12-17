@@ -338,6 +338,7 @@ fun SingulusScreen(
             )
 
             3 -> PersonalityEditorTab(
+                loadModels = viewModel::loadPosterModels,
                 identity = draftIdentity,
                 isSaving = uiState.isSaving,
                 onChange = { draftIdentity = it },
@@ -848,6 +849,7 @@ private fun AppearanceStudioTab(
 
 @Composable
 private fun PersonalityEditorTab(
+    loadModels: suspend () -> List<com.example.core.network.AiModelDescriptor>,
     identity: SingulusIdentity,
     isSaving: Boolean,
     onChange: (SingulusIdentity) -> Unit,
@@ -866,6 +868,7 @@ private fun PersonalityEditorTab(
         item {
             OrbitPanel(accentColor = accent) {
                 Text("Identidad y Personality Engine", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                com.example.core.ui.OrbitModelPicker(identity.openRouterModelId, { onChange(identity.copy(openRouterModelId = it)) }, loadModels, textOnly = true, enabled = !isSaving)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = identity.name, onValueChange = { onChange(identity.copy(name = it)) }, label = { Text("Nombre") }, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(6.dp))

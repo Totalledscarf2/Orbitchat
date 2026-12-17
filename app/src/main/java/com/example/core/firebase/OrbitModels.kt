@@ -115,6 +115,7 @@ data class SingulusIdentity(
     val facialFeatures: String = "",
     val expression: String = "",
     val portraitBase64: String = "",
+    val openRouterModelId: String = "",
     val favorite: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

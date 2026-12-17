@@ -6,6 +6,7 @@ import com.example.core.ai.DocumentAttachmentHelper
 import com.example.core.ai.OrbitDocumentAttachment
 import com.example.core.ai.orbitModelIdentityPrompt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -36,7 +37,8 @@ data class OpenRouterChatResult(
     val completionTokens: Int,
     val totalTokens: Int,
     val estimatedCostUsd: Double,
-    val toolSearchExecuted: TavilyExecutionResult? = null
+    val toolSearchExecuted: TavilyExecutionResult? = null,
+    val actualModelId: String? = null
 )
 
 class OpenRouterClient(
@@ -114,6 +116,23 @@ class OpenRouterClient(
         }
     }
 
+    suspend fun resolveTextModel(id: String): AiModelDescriptor = fetchLiveModels().firstOrNull {
+        it.id == id && it.modalityLabel.substringAfter("->", "").contains("text", true)
+    } ?: error("Modelo de texto no disponible: $id")
+
+    suspend fun generateDesignJson(modelId: String, prompt: String, systemPrompt: String, maxTokens: Int = 8192): String {
+        val result = chatCompletionWithOptionalTavilyTool(
+            model = resolveTextModel(modelId), history = emptyList(), userPrompt = prompt,
+            attachedBitmaps = emptyList(), temperature = 0.6, maxTokens = maxTokens,
+            allowAutonomousTavilyTool = false, canAffordSearchTokens = { false },
+            onToolStatus = {}, systemPrompt = systemPrompt + "\nReturn only a valid JSON object."
+        ).content
+        val start = result.indexOf('{')
+        val end = result.lastIndexOf('}')
+        require(start >= 0 && end > start) { "El modelo no devolvió un diseño JSON válido." }
+        return JSONObject(result.substring(start, end + 1)).toString()
+    }
+
     suspend fun verifyApiKey(candidateKey: String): Result<String> = withContext(Dispatchers.IO) {
         val clean = candidateKey.trim()
         if (clean.isBlank()) {
@@ -148,7 +167,9 @@ class OpenRouterClient(
         allowAutonomousTavilyTool: Boolean,
         canAffordSearchTokens: (Int) -> Boolean,
         onToolStatus: (String) -> Unit,
-        systemPrompt: String? = null
+        systemPrompt: String? = null,
+        onPartial: ((String) -> Unit)? = null,
+        onReasoning: ((String) -> Unit)? = null
     ): OpenRouterChatResult = withContext(Dispatchers.IO) {
         val apiKey = SecretsConfig.openRouterApiKey
         if (apiKey.isBlank()) {
@@ -237,9 +258,12 @@ class OpenRouterClient(
             messages = messages,
             temperature = temperature,
             maxTokens = maxTokens,
-            includeTavilyTool = includeTool
+            includeTavilyTool = includeTool,
+            onPartial = if (includeTool) null else onPartial,
+            onReasoning = onReasoning
         )
 
+        var actualModelId = firstResponse.actualModelId
         var totalPromptTok = firstResponse.promptTokens
         var totalCompTok = firstResponse.completionTokens
         var searchResult: TavilyExecutionResult? = null
@@ -281,8 +305,11 @@ class OpenRouterClient(
                 messages = messages,
                 temperature = temperature,
                 maxTokens = maxTokens,
-                includeTavilyTool = false
+                includeTavilyTool = false,
+                onPartial = onPartial,
+                onReasoning = onReasoning
             )
+            actualModelId = secondResponse.actualModelId
             totalPromptTok += secondResponse.promptTokens
             totalCompTok += secondResponse.completionTokens
             secondResponse.content
@@ -299,7 +326,8 @@ class OpenRouterClient(
             completionTokens = totalCompTok,
             totalTokens = totalPromptTok + totalCompTok,
             estimatedCostUsd = costUsd,
-            toolSearchExecuted = searchResult
+            toolSearchExecuted = searchResult,
+            actualModelId = actualModelId
         )
     }
 
@@ -307,22 +335,29 @@ class OpenRouterClient(
         val content: String,
         val messageObj: JSONObject?,
         val promptTokens: Int,
-        val completionTokens: Int
+        val completionTokens: Int,
+        val actualModelId: String?
     )
 
-    private fun executeCompletionCall(
+    private suspend fun executeCompletionCall(
         apiKey: String,
         modelId: String,
         messages: JSONArray,
         temperature: Double,
         maxTokens: Int,
-        includeTavilyTool: Boolean
+        includeTavilyTool: Boolean,
+        onPartial: ((String) -> Unit)? = null,
+        onReasoning: ((String) -> Unit)? = null
     ): RawCompletion {
         val payload = JSONObject().apply {
             put("model", modelId)
             put("messages", messages)
             put("temperature", temperature)
             put("max_tokens", maxTokens)
+            if (onPartial != null && !includeTavilyTool) {
+                put("stream", true)
+                put("stream_options", JSONObject().put("include_usage", true))
+            }
             if (includeTavilyTool) {
                 put(
                     "tools",
@@ -367,7 +402,46 @@ class OpenRouterClient(
             .post(payload.toRequestBody(jsonMedia))
             .build()
 
-        httpClient.newCall(request).execute().use { response ->
+        val context = kotlinx.coroutines.currentCoroutineContext()
+        val call = httpClient.newCall(request)
+        // Cancel the network call when the collecting coroutine is cancelled.
+        val cancellation = kotlinx.coroutines.Job(context[kotlinx.coroutines.Job])
+        val handler = cancellation.invokeOnCompletion { cause -> if (cause != null) call.cancel() }
+        try {
+        call.execute().use { response ->
+            if (onPartial != null && !includeTavilyTool && response.isSuccessful) {
+                val source = response.body?.source() ?: error("OpenRouter no devolvió datos.")
+                val content = StringBuilder()
+                val reasoning = StringBuilder()
+                var actual: String? = null
+                var promptTokens = 0
+                var completionTokens = 0
+                var completed = false
+                while (true) {
+                    context.ensureActive()
+                    val line = source.readUtf8Line() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data == "[DONE]") { completed = true; break }
+                    if (data.isEmpty()) continue
+                    val event = JSONObject(data)
+                    event.optJSONObject("error")?.let { error(it.optString("message", "Error de OpenRouter")) }
+                    actual = event.optString("model", "").takeIf { it.isNotBlank() } ?: actual
+                    event.optJSONObject("usage")?.let {
+                        promptTokens = it.optInt("prompt_tokens", promptTokens)
+                        completionTokens = it.optInt("completion_tokens", completionTokens)
+                    }
+                    val choice = event.optJSONArray("choices")?.optJSONObject(0)
+                    val delta = choice?.optJSONObject("delta")
+                    val thought = delta?.optString("reasoning", "")?.takeUnless { it == "null" }.orEmpty()
+                    if (thought.isNotEmpty()) { reasoning.append(thought); onReasoning?.invoke(reasoning.toString()) }
+                    val fragment = delta?.optString("content", "")?.takeUnless { it == "null" }.orEmpty()
+                    if (fragment.isNotEmpty()) { content.append(fragment); onPartial(content.toString()) }
+                    if (choice?.optString("finish_reason")?.let { it.isNotBlank() && it != "null" } == true) completed = true
+                }
+                check(completed) { "La conexión con OpenRouter se interrumpió." }
+                return RawCompletion(content.toString(), null, promptTokens, completionTokens, actual)
+            }
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw IllegalStateException("OpenRouter error HTTP ${response.code}: ${raw.take(260)}")
@@ -379,7 +453,11 @@ class OpenRouterClient(
             val choices = json.optJSONArray("choices")
             val msgObj = choices?.optJSONObject(0)?.optJSONObject("message")
             val content = msgObj?.optString("content", "")?.takeIf { it != "null" } ?: ""
-            return RawCompletion(content, msgObj, promptTok, compTok)
+            return RawCompletion(content, msgObj, promptTok, compTok, json.optString("model", "").takeIf { it.isNotBlank() })
+        }
+        } finally {
+            handler.dispose()
+            cancellation.complete()
         }
     }
 

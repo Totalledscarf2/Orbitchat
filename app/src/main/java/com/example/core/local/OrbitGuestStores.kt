@@ -208,6 +208,7 @@ class SingulusLocalStore(context: Context) {
         put("facialFeatures", id.facialFeatures)
         put("expression", id.expression)
         put("portraitBase64", id.portraitBase64)
+        put("openRouterModelId", id.openRouterModelId)
         put("favorite", id.favorite)
     }
 
@@ -239,6 +240,7 @@ class SingulusLocalStore(context: Context) {
             facialFeatures = o.optString("facialFeatures"),
             expression = o.optString("expression"),
             portraitBase64 = o.optString("portraitBase64"),
+            openRouterModelId = o.optString("openRouterModelId"),
             favorite = o.optBoolean("favorite", false)
         )
     }
@@ -316,14 +318,15 @@ class IntelligenceLocalStore(context: Context) {
         sourcesJson: String,
         hasAttachment: Boolean,
         tokensDelta: Long,
-        costDeltaUsd: Double
+        costDeltaUsd: Double,
+        responseModelId: String = modelId
     ) {
         val msg = IntelligenceMessage(
             id = "msg_${System.currentTimeMillis()}_${(100..999).random()}",
             userId = "local_guest",
             role = role,
             content = content,
-            modelId = modelId,
+            modelId = responseModelId,
             searchMode = searchMode,
             searchTokensSpent = searchTokensSpent,
             sourcesJson = sourcesJson,

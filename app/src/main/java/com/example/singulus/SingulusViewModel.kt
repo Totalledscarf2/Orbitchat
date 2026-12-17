@@ -378,6 +378,8 @@ class SingulusViewModel(
         }
     }
 
+    suspend fun loadPosterModels() = container.openRouterClient.fetchLiveModels()
+
     private suspend fun executeIdentityReply(
         identity: SingulusIdentity,
         cleanUserMessage: String,
@@ -416,7 +418,16 @@ class SingulusViewModel(
             )
 
             var finalReply = ""
-            container.geminiAi.streamChat(
+            if (identity.openRouterModelId.isNotBlank()) {
+                val result = container.openRouterClient.chatCompletionWithOptionalTavilyTool(
+                    model = container.openRouterClient.resolveTextModel(identity.openRouterModelId),
+                    history = chatHistory, userPrompt = cleanUserMessage, attachedBitmaps = emptyList(),
+                    temperature = 0.85, maxTokens = 1536, allowAutonomousTavilyTool = false,
+                    canAffordSearchTokens = { false }, onToolStatus = {}, systemPrompt = systemPrompt,
+                    onPartial = { partial -> _uiState.update { it.copy(streamingReply = partial) } }
+                )
+                finalReply = result.content
+            } else container.geminiAi.streamChat(
                 modelId = "gemini-4-hydrogen",
                 systemPrompt = systemPrompt,
                 history = chatHistory,

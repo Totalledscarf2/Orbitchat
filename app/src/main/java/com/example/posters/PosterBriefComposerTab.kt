@@ -70,28 +70,6 @@ fun PosterBriefComposerTab(
     var freeformText by rememberSaveable(brief.freeformIdea) { mutableStateOf(brief.freeformIdea) }
     var editingPaletteSlot by remember { mutableStateOf<Int?>(null) }
 
-    var modelMenuOpen by remember { mutableStateOf(false) }
-    var modelQuery by remember { mutableStateOf("") }
-    var models by remember { mutableStateOf(emptyList<com.example.core.network.AiModelDescriptor>()) }
-    var modelLoading by remember { mutableStateOf(false) }
-    var modelError by remember { mutableStateOf<String?>(null) }
-    var refresh by remember { mutableIntStateOf(0) }
-    androidx.compose.runtime.LaunchedEffect(modelMenuOpen, refresh) {
-        if (modelMenuOpen) {
-            modelLoading = true
-            modelError = null
-            try {
-                models = loadModels()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                modelError = e.localizedMessage ?: "No se pudo cargar el catálogo."
-            } finally {
-                modelLoading = false
-            }
-        }
-    }
-
     val resolvedFusion = remember(brief.aestheticBindings, allAesthetics) {
         PosterAestheticFusionEngine.resolve(brief.aestheticBindings, allAesthetics)
     }
@@ -105,59 +83,9 @@ fun PosterBriefComposerTab(
             OrbitPanel(accentColor = accent, contentPadding = PaddingValues(14.dp)) {
                 Text("Modelo de generación", color = c.textPrimary, style = MaterialTheme.typography.titleMedium)
                 Text("Gemini nativo o catálogo en vivo de OpenRouter.", color = c.textSecondary)
-                OrbitActionButton(
-                    text = (models.firstOrNull { it.id == brief.openRouterModelId }?.name
-                        ?: brief.openRouterModelId.ifBlank { "Gemini nativo" }) + " ▾",
-                    enabled = !isLoading,
-                    onClick = { modelQuery = ""; modelMenuOpen = true }
-                )
-                if (modelMenuOpen) {
-                    androidx.compose.ui.window.Dialog(onDismissRequest = { modelMenuOpen = false }) {
-                        androidx.compose.material3.Surface(shape = RoundedCornerShape(20.dp)) {
-                            Column(Modifier.padding(16.dp)) {
-                                Text("Seleccionar modelo", style = MaterialTheme.typography.titleLarge)
-                                OrbitAdaptiveTextField(
-                                    value = modelQuery,
-                                    onValueChange = { modelQuery = it },
-                                    placeholder = "Buscar modelo o proveedor...",
-                                    maxLines = 1,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                androidx.compose.material3.TextButton(onClick = {
-                                    onUpdateBrief { it.copy(openRouterModelId = "") }
-                                    modelMenuOpen = false
-                                }) { Text("Gemini nativo") }
-                                if (modelLoading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
-                                modelError?.let { error ->
-                                    Text(error, color = MaterialTheme.colorScheme.error)
-                                    androidx.compose.material3.TextButton(onClick = { refresh++ }) { Text("Reintentar") }
-                                }
-                                val matches = remember(models, modelQuery) {
-                                    val terms = modelQuery.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-                                    models.filter { model -> terms.all { term ->
-                                        model.name.contains(term, true) || model.id.contains(term, true)
-                                    } }
-                                }
-                                if (!modelLoading && modelError == null && matches.isEmpty()) Text("No hay modelos coincidentes.")
-                                LazyColumn(Modifier.fillMaxWidth().height(320.dp)) {
-                                    items(matches.size, key = { matches[it].id }) { index ->
-                                        val model = matches[index]
-                                        Column(Modifier.fillMaxWidth().clickable {
-                                            onUpdateBrief { it.copy(openRouterModelId = model.id) }
-                                            modelMenuOpen = false
-                                        }.padding(vertical = 10.dp)) {
-                                            Text(model.name, style = MaterialTheme.typography.bodyLarge)
-                                            Text(model.id, style = MaterialTheme.typography.bodySmall)
-                                            Text(if (model.modalityLabel.substringAfter("->", "").contains("image", true))
-                                                "Generación de imagen" else "Diseño gráfico por texto",
-                                                style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                com.example.core.ui.OrbitModelPicker(brief.openRouterModelId,
+                    { id -> onUpdateBrief { it.copy(openRouterModelId = id) } }, loadModels,
+                    enabled = !isLoading)
             }
         }
         // 1. Freeform Natural Language Idea Parser

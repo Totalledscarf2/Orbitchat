@@ -453,6 +453,7 @@ private fun AiCreationStudioPanel(
     val activeSwatches = uiState.customPalette.ifEmpty { styleProfile.paletteHexes.take(4) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        com.example.core.ui.OrbitModelPicker(uiState.openRouterModelId, viewModel::selectAiModel, viewModel::loadPosterModels, textOnly = true, enabled = !uiState.isGenerating)
         // 1. Atelier Aesthetic Profile Selector
         OrbitPanel(accentColor = accent, contentPadding = PaddingValues(14.dp)) {
             Text("1. Estética de Atelier y Lenguaje Visual", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = c.textPrimary)

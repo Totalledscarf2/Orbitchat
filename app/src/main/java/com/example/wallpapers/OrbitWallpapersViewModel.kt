@@ -28,6 +28,7 @@ data class WallpapersStudioUiState(
     val selectedAesthetic: AestheticPackage = AestheticCatalog.frutigerMetro,
     val compositionStyle: CompositionStylePreset = CompositionStylePreset.BALANCED,
     val customPalette: List<String> = emptyList(),
+    val openRouterModelId: String = "",
     val isGenerating: Boolean = false,
     val isExporting: Boolean = false,
     val statusMessage: String? = null,
@@ -38,7 +39,7 @@ class OrbitWallpapersViewModel(
     private val container: OrbitContainer
 ) : ViewModel() {
 
-    private val engine = WallpaperTextToDesignEngine(container.geminiAi)
+    private val engine = WallpaperTextToDesignEngine(container.geminiAi, container.openRouterClient)
 
     private val _uiState = MutableStateFlow(WallpapersStudioUiState())
     val uiState: StateFlow<WallpapersStudioUiState> = _uiState.asStateFlow()
@@ -265,6 +266,10 @@ class OrbitWallpapersViewModel(
         }
     }
 
+    suspend fun loadPosterModels() = container.openRouterClient.fetchLiveModels()
+
+    fun selectAiModel(id: String) { _uiState.update { it.copy(openRouterModelId = id) } }
+
     fun generateWithAi(description: String) {
         val state = _uiState.value
         val style = AtelierStyleRegistry.profileFor(state.selectedAesthetic)
@@ -282,7 +287,8 @@ class OrbitWallpapersViewModel(
                     style = style,
                     compositionStyle = state.compositionStyle,
                     aspectPreset = state.currentDesign.aspectPreset,
-                    customPaletteHexes = state.customPalette
+                    customPaletteHexes = state.customPalette,
+                    modelId = state.openRouterModelId
                 )
                 commitDesign(
                     generated,
@@ -316,7 +322,7 @@ class OrbitWallpapersViewModel(
                 )
             }
             try {
-                val modified = engine.modifyDesign(state.currentDesign, style, clean)
+                val modified = engine.modifyDesign(state.currentDesign, style, clean, state.openRouterModelId)
                 commitDesign(
                     modified,
                     pushPreviousVersion = true,
@@ -347,7 +353,7 @@ class OrbitWallpapersViewModel(
                 )
             }
             try {
-                val variant = engine.generateVariation(state.currentDesign, style)
+                val variant = engine.generateVariation(state.currentDesign, style, state.openRouterModelId)
                 commitDesign(
                     variant,
                     pushPreviousVersion = true,

@@ -894,6 +894,7 @@ class IntelligenceViewModel(
             }
 
             var finalReply = ""
+            var actualModelId = model.id
             var tokensDelta = 0L
             var costDelta = 0.0
 
@@ -917,7 +918,8 @@ class IntelligenceViewModel(
                     attachedBitmaps = bitmaps,
                     attachedDocuments = documents,
                     temperature = temperature.toFloat(),
-                    maxTokens = maxTokens
+                    maxTokens = maxTokens,
+                    onResolvedModel = { actualModelId = it }
                 ).collect { partial ->
                     finalReply = partial
                     _uiState.update { it.copy(streamingText = partial) }
@@ -936,8 +938,10 @@ class IntelligenceViewModel(
                     allowAutonomousTavilyTool = explicitMode == null && autonomousSearchEnabled,
                     canAffordSearchTokens = { needed -> remaining >= needed },
                     onToolStatus = { status -> _uiState.update { it.copy(pipelineStatus = status) } },
-                    systemPrompt = composedSystemPrompt
+                    systemPrompt = composedSystemPrompt,
+                    onPartial = { partial -> _uiState.update { it.copy(streamingText = partial) } }
                 )
+                actualModelId = result.actualModelId ?: model.id
                 finalReply = result.content
                 tokensDelta = result.totalTokens.toLong()
                 costDelta = result.estimatedCostUsd
@@ -972,7 +976,8 @@ class IntelligenceViewModel(
                     sourcesJson = sourcesJson,
                     hasAttachment = false,
                     tokensDelta = tokensDelta,
-                    costDeltaUsd = costDelta
+                    costDeltaUsd = costDelta,
+                    responseModelId = actualModelId
                 )
             } else {
                 container.firestoreRepo.appendMessageAndUpdateConversation(
@@ -987,7 +992,8 @@ class IntelligenceViewModel(
                     sourcesJson = sourcesJson,
                     hasAttachment = false,
                     tokensDelta = tokensDelta,
-                    costDeltaUsd = costDelta
+                    costDeltaUsd = costDelta,
+                    responseModelId = actualModelId
                 ).getOrThrow()
             }
 

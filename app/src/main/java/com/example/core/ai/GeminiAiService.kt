@@ -166,8 +166,9 @@ class GeminiAiService {
         attachedBitmaps: List<Bitmap> = emptyList(),
         attachedDocuments: List<OrbitDocumentAttachment> = emptyList(),
         temperature: Float = 0.7f,
-        maxTokens: Int = 2048
-    ): Flow<String> = flow {
+        maxTokens: Int = 2048,
+        onResolvedModel: (String) -> Unit = {}
+    ): Flow<String> = kotlinx.coroutines.flow.channelFlow {
         val textDocsBlock = DocumentAttachmentHelper.buildTextDocumentsPromptBlock(attachedDocuments)
         val composedUserMessage = if (textDocsBlock.isNotBlank()) {
             "$textDocsBlock\n\n$userMessage"
@@ -189,10 +190,11 @@ class GeminiAiService {
                 maxTokens = maxTokens.coerceAtLeast(512),
                 jsonMode = false,
                 modelIds = listOf(modelId, FALLBACK_TEXT_MODEL).distinct(),
-                includeOrbitIdentity = true
+                includeOrbitIdentity = true,
+                onResolvedModel = onResolvedModel
             )
-            emit(reply)
-            return@flow
+            send(reply)
+            return@channelFlow
         }
 
         if (!OrbitFirebaseBootstrap.isDefaultFirebaseAppReady()) {
@@ -206,6 +208,7 @@ class GeminiAiService {
         val fallback = buildTextModel(FALLBACK_TEXT_MODEL, ThinkingLevel.MINIMAL, orbitModelIdentityPrompt(systemPrompt, FALLBACK_TEXT_MODEL), temperature, maxTokens.coerceAtLeast(512))
 
         val fullText = runWithFallback(primary, fallback) { model ->
+            onResolvedModel(if (model === primary) modelId else FALLBACK_TEXT_MODEL)
             val chatHistory = history.map { (role, text) ->
                 content(if (role == "assistant" || role == "model") "model" else "user") {
                     text(text)
@@ -226,7 +229,7 @@ class GeminiAiService {
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     buffer.append(delta)
-                    emit(buffer.toString())
+                    send(buffer.toString())
                 }
             }
             buffer.toString()
@@ -471,7 +474,8 @@ class GeminiAiService {
         maxTokens: Int,
         jsonMode: Boolean,
         modelIds: List<String> = listOf(PRIMARY_TEXT_MODEL, FALLBACK_TEXT_MODEL),
-        includeOrbitIdentity: Boolean = false
+        includeOrbitIdentity: Boolean = false,
+        onResolvedModel: (String) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         var lastError: Throwable? = null
         for (modelName in modelIds) {
@@ -489,7 +493,10 @@ class GeminiAiService {
                     jsonMode = jsonMode
                 )
             }
-            if (attempt.isSuccess) return@withContext attempt.getOrThrow()
+            if (attempt.isSuccess) {
+                onResolvedModel(modelName)
+                return@withContext attempt.getOrThrow()
+            }
             lastError = attempt.exceptionOrNull()
             if (lastError is CancellationException) throw lastError
         }

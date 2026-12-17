@@ -296,7 +296,8 @@ class OrbitFirestoreRepository private constructor(
         sourcesJson: String,
         hasAttachment: Boolean,
         tokensDelta: Long,
-        costDeltaUsd: Double
+        costDeltaUsd: Double,
+        responseModelId: String = modelId
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
         val convRef = db.collection("users").document(uid).collection("conversations").document(conversationId)
@@ -309,7 +310,7 @@ class OrbitFirestoreRepository private constructor(
                         "userId" to uid,
                         "role" to role,
                         "content" to content.take(50000).ifBlank { "(vacío)" },
-                        "modelId" to modelId.take(120),
+                        "modelId" to responseModelId.take(120),
                         "searchMode" to searchMode,
                         "searchTokensSpent" to searchTokensSpent.coerceIn(0L, 12L),
                         "sourcesJson" to sourcesJson.take(20000),
@@ -562,6 +563,7 @@ class OrbitFirestoreRepository private constructor(
                         "facialFeatures" to identity.facialFeatures.take(300),
                         "expression" to identity.expression.take(200),
                         "portraitBase64" to identity.portraitBase64.take(450000),
+                        "openRouterModelId" to identity.openRouterModelId.take(180),
                         "favorite" to identity.favorite,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -591,6 +593,7 @@ class OrbitFirestoreRepository private constructor(
                         "facialFeatures" to identity.facialFeatures.take(300),
                         "expression" to identity.expression.take(200),
                         "portraitBase64" to identity.portraitBase64.take(450000),
+                        "openRouterModelId" to identity.openRouterModelId.take(180),
                         "favorite" to identity.favorite,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()

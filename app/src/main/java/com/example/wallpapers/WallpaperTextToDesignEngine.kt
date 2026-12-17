@@ -11,7 +11,8 @@ import org.json.JSONObject
  * editable layered vector/shader design schemas rendered deterministically by ORBIT.
  */
 class WallpaperTextToDesignEngine(
-    private val geminiAi: GeminiAiService
+    private val geminiAi: GeminiAiService,
+    private val openRouter: com.example.core.network.OpenRouterClient? = null
 ) {
 
     private val elementSchema = Schema.obj(
@@ -70,12 +71,20 @@ class WallpaperTextToDesignEngine(
         - Genera composiciones visualmente ricas, equilibradas, modernas y fieles a las reglas del estilo Atelier indicado.
     """.trimIndent()
 
+    private suspend fun generateJson(prompt: String, modelId: String): String {
+        if (modelId.isBlank()) return geminiAi.generateStructuredJson(prompt = prompt, schema = wallpaperSchema, systemPrompt = artDirectorSystemPrompt, maxTokens = 8192)
+        val schemaHint = "JSON fields: title, designNotes, symmetry, gradientType, colorsHex (array), angleDeg, gradientIntensity, lightingHex, lightingX, lightingY, lightingIntensity, texture, textureIntensity, shaderEffect, shaderIntensity, elements (array with name, type, x, y, width, height, rotationDeg, cornerRadius, fillHex, fillEndHex, useGradientFill, strokeHex, strokeWidthFraction, alpha, glowRadiusFraction, pointsCount, curveTension, labelText)."
+        val allowed = "Element types: ${WallpaperElementType.entries.joinToString { it.name }}. Gradients: ${WallpaperGradientType.entries.joinToString { it.name }}."
+        return requireNotNull(openRouter).generateDesignJson(modelId, prompt + "\n" + schemaHint + "\n" + allowed, artDirectorSystemPrompt)
+    }
+
     suspend fun generateDesign(
         userDescription: String,
         style: AtelierStyleProfile,
         compositionStyle: CompositionStylePreset,
         aspectPreset: WallpaperAspectPreset,
-        customPaletteHexes: List<String> = emptyList()
+        customPaletteHexes: List<String> = emptyList(),
+        modelId: String = ""
     ): WallpaperDesignSchema {
         val activePalette = if (customPaletteHexes.size >= 2) customPaletteHexes else style.paletteHexes
         val targetCount = when (compositionStyle) {
@@ -103,12 +112,7 @@ class WallpaperTextToDesignEngine(
             appendLine("Nota: usa strokeWidthFraction entre 0.0 y 0.015; glowRadiusFraction entre 0.0 y 0.12; alpha entre 0.18 y 0.96.")
         }
 
-        val rawJson = geminiAi.generateStructuredJson(
-            prompt = prompt,
-            schema = wallpaperSchema,
-            systemPrompt = artDirectorSystemPrompt,
-            maxTokens = 8192
-        )
+        val rawJson = generateJson(prompt, modelId)
         return parseAiResponseToSchema(
             rawJson = rawJson,
             id = "wp_${System.currentTimeMillis()}",
@@ -122,7 +126,8 @@ class WallpaperTextToDesignEngine(
     suspend fun modifyDesign(
         current: WallpaperDesignSchema,
         style: AtelierStyleProfile,
-        instruction: String
+        instruction: String,
+        modelId: String = ""
     ): WallpaperDesignSchema {
         val compactCurrent = current.toJsonObject().apply {
             remove("schemaVersion")
@@ -143,12 +148,7 @@ class WallpaperTextToDesignEngine(
             appendLine("4. Si pide más o menos elementos, agrega o simplifica capas manteniendo orden trasero -> frontal.")
         }
 
-        val rawJson = geminiAi.generateStructuredJson(
-            prompt = prompt,
-            schema = wallpaperSchema,
-            systemPrompt = artDirectorSystemPrompt,
-            maxTokens = 8192
-        )
+        val rawJson = generateJson(prompt, modelId)
         return parseAiResponseToSchema(
             rawJson = rawJson,
             id = current.id,
@@ -162,12 +162,14 @@ class WallpaperTextToDesignEngine(
 
     suspend fun generateVariation(
         current: WallpaperDesignSchema,
-        style: AtelierStyleProfile
+        style: AtelierStyleProfile,
+        modelId: String = ""
     ): WallpaperDesignSchema {
         return modifyDesign(
             current = current,
             style = style,
-            instruction = "Genera una variación creativa fresca de esta composición: cambia ángulos, posiciones, proporciones y distribución manteniendo el mismo espíritu visual, tema y estética ${style.aestheticName}."
+            instruction = "Genera una variación creativa fresca de esta composición: cambia ángulos, posiciones, proporciones y distribución manteniendo el mismo espíritu visual, tema y estética ${style.aestheticName}.",
+            modelId = modelId
         ).copy(id = "wp_var_${System.currentTimeMillis()}")
     }
 
