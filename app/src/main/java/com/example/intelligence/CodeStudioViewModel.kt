@@ -7,9 +7,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.atelier.AestheticPackage
 import com.example.core.OrbitContainer
-import com.example.core.ai.SmartMemoryEngine
 import com.example.core.local.OrbitCodeApp
 import com.example.core.local.OrbitCodeAppVersion
+import com.example.core.local.CodeAgentTurn
+import com.example.core.local.CodeProjectFiles
+import com.example.core.local.projectFiles
+import org.json.JSONArray
+import org.json.JSONObject
 import com.example.core.network.AiModelDescriptor
 import com.example.core.network.SecretsConfig
 import kotlinx.coroutines.CancellationException
@@ -33,7 +37,9 @@ import kotlinx.coroutines.launch
 
 data class CodeStudioUiState(
     val selectedAppId: String? = null,
-    val workspaceTab: Int = 0, // 0=Preview, 1=Code, 2=Versions
+    val workspaceTab: Int = 0, // Preview, files, versions, agent, doctor
+    val contextFiles: Set<String>? = null,
+    val includeAgentHistory: Boolean = true,
     val selectedModel: AiModelDescriptor = builtInGeminiModels.first(),
     val inheritActiveAesthetic: Boolean = true,
     val temperature: Double = 0.25,
@@ -297,7 +303,7 @@ class CodeStudioViewModel(
     }
 
     fun setWorkspaceTab(tab: Int) {
-        _uiState.update { it.copy(workspaceTab = tab.coerceIn(0, 2)) }
+        _uiState.update { it.copy(workspaceTab = tab.coerceIn(0, 4)) }
     }
 
     fun openApp(appId: String, initialTab: Int = 0) {
@@ -306,7 +312,9 @@ class CodeStudioViewModel(
         _uiState.update {
             it.copy(
                 selectedAppId = appId,
-                workspaceTab = initialTab.coerceIn(0, 2),
+                contextFiles = prefs.getStringSet(settingsKey(appId) + "contextFiles", null)?.toSet(),
+                includeAgentHistory = prefs.getBoolean(settingsKey(appId) + "agentHistory", true),
+                workspaceTab = initialTab.coerceIn(0, 4),
                 consoleErrors = emptyList(),
                 errorMessage = null,
                 statusMessage = null
@@ -320,6 +328,8 @@ class CodeStudioViewModel(
         _uiState.update {
             it.copy(
                 selectedAppId = null,
+                contextFiles = null,
+                includeAgentHistory = true,
                 workspaceTab = 0,
                 consoleErrors = emptyList(),
                 errorMessage = null
@@ -338,11 +348,11 @@ class CodeStudioViewModel(
     }
 
     fun reportConsoleError(message: String) {
-        val clean = message.trim()
+        val clean = message.trim().take(1000)
         if (clean.isBlank()) return
         _uiState.update { state ->
             if (clean in state.consoleErrors) state
-            else state.copy(consoleErrors = (state.consoleErrors + clean).takeLast(6))
+            else state.copy(consoleErrors = (state.consoleErrors + clean).takeLast(100))
         }
     }
 
@@ -381,30 +391,18 @@ class CodeStudioViewModel(
                     activeAesthetic = activeAesthetic,
                     inheritAesthetic = state.inheritActiveAesthetic
                 )
-                val userPrompt = buildString {
-                    appendLine("Crea una aplicación web interactiva completa y funcional para esta solicitud:")
-                    appendLine(prompt)
-                    appendLine()
-                    appendLine("Formato de salida OBLIGATORIO:")
-                    appendLine("TITLE: <título breve de la app en 2 a 5 palabras>")
-                    appendLine("SUMMARY: <resumen breve en 1 línea>")
-                    appendLine("```html")
-                    appendLine("<!DOCTYPE html>...")
-                    appendLine("```")
-                }
-
+                val userPrompt = "Crea un proyecto web completo, con index.html y archivos CSS/JS separados cuando proceda. Solicitud del usuario:\n$prompt"
                 val generation = executeModelGeneration(model, systemPrompt, userPrompt, state.temperature, state.maxTokens)
-
-                val parsed = parseGeneratedAppOutput(
-                    raw = generation.text,
-                    fallbackTitle = prompt.take(42),
-                    fallbackSummary = "App generada desde cero con ${model.name}."
-                )
-
-                val html = parsed.htmlCode
-                if (!isCompleteCodeStudioHtml(html)) {
-                    throw IllegalStateException("El modelo no devolvió un documento HTML válido. Intenta describir la app con un poco más de detalle.")
+                val parsed = CodeProposal.parse(generation.text, emptyMap(), prompt.take(42))
+                require(parsed.operations.none { CodeProjectFiles.isBinary(it.path) }) { "El agente solo puede crear archivos de texto y SVG." }
+                var files = CodeProposal.apply(emptyMap(), parsed, parsed.operations.map { it.path }.toSet())
+                if (state.inheritActiveAesthetic) {
+                    files = files + (ATELIER_CSS_PATH to atelierCss(activeAesthetic)) +
+                        (CodeProjectFiles.ENTRY to linkAtelierCss(files.getValue(CodeProjectFiles.ENTRY)))
+                    CodeProjectFiles.validate(files)
                 }
+                val html = files.getValue(CodeProjectFiles.ENTRY)
+                val extras = files - CodeProjectFiles.ENTRY
 
                 val now = System.currentTimeMillis()
                 val newId = "app_" + java.util.UUID.randomUUID().toString()
@@ -419,7 +417,8 @@ class CodeStudioViewModel(
                     usageTokens = generation.tokens,
                     tokensEstimated = generation.tokensEstimated,
                     estimatedCostUsd = generation.costUsd,
-                    elapsedMillis = generation.elapsedMillis
+                    elapsedMillis = generation.elapsedMillis,
+                    files = extras
                 )
                 val app = OrbitCodeApp(
                     id = newId,
@@ -431,7 +430,9 @@ class CodeStudioViewModel(
                     aestheticName = if (state.inheritActiveAesthetic) activeAesthetic.name else "Personalizada",
                     createdAtMillis = now,
                     updatedAtMillis = now,
-                    versions = listOf(v1)
+                    versions = listOf(v1),
+                    files = extras,
+                    agentHistory = listOf(CodeAgentTurn("user", prompt), CodeAgentTurn("assistant", planAndSummary(parsed)))
                 )
 
                 currentCoroutineContext().ensureActive()
@@ -444,6 +445,8 @@ class CodeStudioViewModel(
                         streamingRawOutput = "",
                         generationStage = null,
                         selectedAppId = newId,
+                        contextFiles = null,
+                        includeAgentHistory = true,
                         workspaceTab = 0,
                         consoleErrors = emptyList(),
                         previewReloadNonce = it.previewReloadNonce + 1,
@@ -451,17 +454,6 @@ class CodeStudioViewModel(
                     )
                 }
 
-                viewModelScope.launch {
-                    SmartMemoryEngine.analyzeAndPersistTurn(
-                        geminiAi = container.geminiAi,
-                        memoryStore = container.memoryStore,
-                        userMessage = prompt,
-                        assistantReply = "App creada: ${app.title}. ${parsed.summary}",
-                        sourceLabel = "Auto · Code Studio",
-                        firestoreRepo = container.firestoreRepo,
-                        userId = currentUserId
-                    )
-                }
             } catch (e: CancellationException) {
                 _uiState.update { it.copy(statusMessage = "Generación cancelada.") }
                 throw e
@@ -479,122 +471,147 @@ class CodeStudioViewModel(
         }
     }
 
+    private fun activeProject(): OrbitCodeApp? =
+        savedApps.value.firstOrNull { it.id == _uiState.value.selectedAppId }
+
+    private fun planAndSummary(proposal: CodeProposal): String = buildString {
+        if (proposal.plan.isNotEmpty()) {
+            appendLine("Plan:")
+            proposal.plan.forEach { appendLine("• $it") }
+        }
+        append(proposal.summary)
+    }
+
+    fun setContextFile(path: String, included: Boolean) {
+        if (_uiState.value.isGenerating || _uiState.value.isCommitting) return
+        val files = activeProject()?.projectFiles()?.keys ?: return
+        if (path !in files) return
+        val selected = _uiState.value.contextFiles ?: files
+        val updated = if (included) selected + path else selected - path
+        _uiState.update { it.copy(contextFiles = updated) }
+        prefs.edit().putStringSet(settingsKey(activeProject()?.id) + "contextFiles", updated).apply()
+    }
+
+    fun setIncludeAgentHistory(include: Boolean) {
+        if (!_uiState.value.isGenerating) {
+            _uiState.update { it.copy(includeAgentHistory = include) }
+            prefs.edit().putBoolean(settingsKey(activeProject()?.id) + "agentHistory", include).apply()
+        }
+    }
+
+    fun saveAgentInstructions(instructions: String) {
+        val app = activeProject() ?: return
+        launchMutation {
+            require(instructions.length <= 12_000) { "Las instrucciones admiten hasta 12.000 caracteres." }
+            persistApp(app.copy(agentInstructions = instructions, updatedAtMillis = System.currentTimeMillis()), app)
+        }
+    }
+
     fun iterateOnActiveApp(rawInstruction: String, activeAesthetic: AestheticPackage) {
         val instruction = rawInstruction.trim()
-        val appId = _uiState.value.selectedAppId ?: return
-        val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
-        if (instruction.isBlank() || _uiState.value.isGenerating || _uiState.value.isCommitting || _uiState.value.isResolvingModel || _uiState.value.modelUnavailable) return
-
+        val app = activeProject() ?: return
         val state = _uiState.value
-        val model = state.selectedModel
-        if (model.provider == "openrouter" && !SecretsConfig.isOpenRouterConfigured) {
-            _uiState.update {
-                it.copy(errorMessage = "OpenRouter API Key no configurada. Agrégala en Llaves o cambia a Gemini integrado.")
-            }
+        if (instruction.isBlank() || state.isGenerating || state.isCommitting || state.isResolvingModel || state.modelUnavailable) return
+        if (app.pendingProposal != null) {
+            _uiState.update { it.copy(workspaceTab = 3, errorMessage = "Aprueba o descarta la propuesta pendiente antes de hacer otra solicitud.") }
             return
         }
-
+        val model = state.selectedModel
+        if (model.provider == "openrouter" && !SecretsConfig.isOpenRouterConfigured) {
+            _uiState.update { it.copy(errorMessage = "OpenRouter API Key no configurada.") }
+            return
+        }
+        _uiState.update { it.copy(isGenerating = true, workspaceTab = 3, streamingRawOutput = "", generationStage = "Preparando propuesta con ${model.name}…", errorMessage = null, statusMessage = null) }
         generationJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isGenerating = true,
-                    isCommitting = false,
-                    streamingRawOutput = "",
-                    generationStage = "Aplicando cambio con ${model.name}...",
-                    errorMessage = null,
-                    statusMessage = null,
-                    consoleErrors = emptyList()
-                )
-            }
-
             try {
-                val systemPrompt = buildCodeStudioSystemPrompt(
-                    activeAesthetic = activeAesthetic,
-                    inheritAesthetic = state.inheritActiveAesthetic
-                )
-                val userPrompt = buildString {
-                    appendLine("Estás mejorando la aplicación existente llamada \"${currentApp.title}\".")
-                    appendLine("Solicitud de modificación o mejora:")
-                    appendLine(instruction)
-                    appendLine()
-                    appendLine("Código actual completo de index.html:")
-                    appendLine("```html")
-                    appendLine(currentApp.htmlCode)
-                    appendLine("```")
-                    appendLine()
-                    appendLine("Devuelve la aplicación COMPLETA actualizada manteniendo todo lo que ya funciona e integrando el cambio pedido.")
-                    appendLine("Formato OBLIGATORIO:")
-                    appendLine("TITLE: ${currentApp.title}")
-                    appendLine("SUMMARY: <qué se cambió o corrigió en 1 línea>")
-                    appendLine("```html")
-                    appendLine("<!DOCTYPE html>...")
-                    appendLine("```")
+                val files = app.projectFiles()
+                val included = (state.contextFiles ?: files.keys).filterNot { CodeProjectFiles.isBinary(it) }.toSet()
+                val systemPrompt = buildCodeStudioSystemPrompt(activeAesthetic, state.inheritActiveAesthetic)
+                val context = JSONObject().apply {
+                    put("instructions", app.agentInstructions)
+                    put("request", instruction)
+                    put("fileNames", JSONArray(files.keys.sorted()))
+                    put("selectedFiles", CodeProjectFiles.asJson(files.filterKeys { it in included }))
+                    if (state.includeAgentHistory) put("conversation", JSONArray(app.agentHistory.map { it.toJson() }))
+                    put("task", "Analiza primero, devuelve un plan y operaciones únicamente para los archivos necesarios. Si solo se pide una explicación, usa operations vacío. No inventes el contenido de archivos excluidos.")
                 }
-
-                val generation = executeModelGeneration(model, systemPrompt, userPrompt, state.temperature, state.maxTokens)
-
-                val parsed = parseGeneratedAppOutput(
-                    raw = generation.text,
-                    fallbackTitle = currentApp.title,
-                    fallbackSummary = instruction.take(120)
+                val generation = executeModelGeneration(model, systemPrompt, context.toString(), state.temperature, state.maxTokens)
+                val parsed = CodeProposal.parse(generation.text, files, app.title).copy(
+                    requestedModel = model.id, resolvedModel = generation.resolvedModelId,
+                    tokens = generation.tokens, tokensEstimated = generation.tokensEstimated,
+                    cost = generation.costUsd, elapsed = generation.elapsedMillis, prompt = instruction
                 )
-
-                val html = parsed.htmlCode
-                if (!isCompleteCodeStudioHtml(html)) {
-                    throw IllegalStateException("La respuesta no incluyó el código HTML actualizado.")
+                require(parsed.operations.all { !CodeProjectFiles.isBinary(it.path) && (it.action == "create" || it.path in included) }) {
+                    "La propuesta modifica archivos excluidos del contexto. Inclúyelos y vuelve a intentarlo."
                 }
-
-                val now = System.currentTimeMillis()
-                val nextVersionNum = (currentApp.versions.maxOfOrNull { it.versionNumber } ?: 0) + 1
-                val newVersion = OrbitCodeAppVersion(
-                    versionNumber = nextVersionNum,
-                    prompt = instruction,
-                    summary = parsed.summary,
-                    htmlCode = html,
-                    timestampMillis = now,
-                    requestedModelId = model.id,
-                    resolvedModelId = generation.resolvedModelId,
-                    usageTokens = generation.tokens,
-                    tokensEstimated = generation.tokensEstimated,
-                    estimatedCostUsd = generation.costUsd,
-                    elapsedMillis = generation.elapsedMillis
-                )
-                val updated = currentApp.copy(
-                    title = parsed.title.ifBlank { currentApp.title },
-                    htmlCode = html,
-                    modelId = model.id,
-                    modelName = model.name,
-                    updatedAtMillis = now,
-                    versions = currentApp.versions + newVersion
-                )
-
                 currentCoroutineContext().ensureActive()
-                _uiState.update { it.copy(isCommitting = true, generationStage = "Guardando versión...") }
-                persistApp(updated, currentApp)
-                _uiState.update {
-                    it.copy(
-                        isGenerating = false,
-                        streamingRawOutput = "",
-                        generationStage = null,
-                        consoleErrors = emptyList(),
-                        previewReloadNonce = it.previewReloadNonce + 1,
-                        statusMessage = "v$nextVersionNum: ${parsed.summary}"
-                    )
-                }
+                _uiState.update { it.copy(isCommitting = true, generationStage = "Guardando propuesta…") }
+                persistApp(app.copy(
+                    agentHistory = app.agentHistory + CodeAgentTurn("user", instruction) + CodeAgentTurn("assistant", planAndSummary(parsed)),
+                    pendingProposal = parsed.encode().takeIf { parsed.operations.isNotEmpty() },
+                    updatedAtMillis = System.currentTimeMillis()
+                ), app)
+                _uiState.update { it.copy(statusMessage = if (parsed.operations.isEmpty()) "Respuesta guardada." else "Revisa ${parsed.operations.size} cambios antes de aplicarlos.") }
             } catch (e: CancellationException) {
-                _uiState.update { it.copy(statusMessage = "Generación cancelada.") }
+                _uiState.update { it.copy(statusMessage = "Generación cancelada. No se aplicaron cambios.") }
                 throw e
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isGenerating = false,
-                        generationStage = null,
-                        errorMessage = e.localizedMessage ?: "No se pudo actualizar la aplicación."
-                    )
-                }
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "No se pudo generar la propuesta.") }
             } finally {
-                _uiState.update { it.copy(isGenerating = false, isCommitting = false, generationStage = null, streamingRawOutput = "") }
+                _uiState.update { it.copy(isGenerating = false, isCommitting = false, streamingRawOutput = "", generationStage = null) }
             }
+        }
+    }
+
+    fun applyProposal(selected: Set<String>) {
+        val app = activeProject() ?: return
+        val raw = app.pendingProposal ?: return
+        if (selected.isEmpty()) return
+        launchMutation {
+            val proposal = CodeProposal.decode(raw)
+            val result = CodeProposal.apply(app.projectFiles(), proposal, selected)
+            val html = result.getValue(CodeProjectFiles.ENTRY)
+            val extras = result - CodeProjectFiles.ENTRY
+            val next = (app.versions.maxOfOrNull { it.versionNumber } ?: 0) + 1
+            val now = System.currentTimeMillis()
+            val revision = OrbitCodeAppVersion(next, proposal.prompt, proposal.summary, html, now,
+                proposal.requestedModel.takeIf { it.isNotBlank() }, proposal.resolvedModel,
+                proposal.tokens, proposal.tokensEstimated, proposal.cost, proposal.elapsed, extras)
+            persistApp(app.copy(htmlCode = html, files = extras, updatedAtMillis = now,
+                versions = app.versions + revision, pendingProposal = null,
+                agentHistory = app.agentHistory + CodeAgentTurn("system", "Aplicados ${selected.size} de ${proposal.operations.size} archivos en v$next.")), app)
+            _uiState.update { it.copy(workspaceTab = 0, consoleErrors = emptyList(), previewReloadNonce = it.previewReloadNonce + 1, statusMessage = "Cambios aprobados: v$next.") }
+        }
+    }
+
+    fun discardProposal() {
+        val app = activeProject() ?: return
+        if (app.pendingProposal == null) return
+        launchMutation {
+            persistApp(app.copy(pendingProposal = null, updatedAtMillis = System.currentTimeMillis(),
+                agentHistory = app.agentHistory + CodeAgentTurn("system", "Propuesta descartada sin modificar archivos.")), app)
+            _uiState.update { it.copy(statusMessage = "Propuesta descartada.") }
+        }
+    }
+
+    fun proposeAtelier(aesthetic: AestheticPackage) {
+        val app = activeProject() ?: return
+        if (app.pendingProposal != null) {
+            _uiState.update { it.copy(workspaceTab = 3, errorMessage = "Resuelve la propuesta pendiente primero.") }
+            return
+        }
+        launchMutation {
+            val base = app.projectFiles()
+            val html = linkAtelierCss(app.htmlCode)
+            val ops = buildList {
+                add(CodeFileOperation(if (ATELIER_CSS_PATH in base) "update" else "create", ATELIER_CSS_PATH, atelierCss(aesthetic)))
+                if (html != app.htmlCode) add(CodeFileOperation("update", CodeProjectFiles.ENTRY, html))
+            }
+            val proposal = CodeProposal(CodeProjectFiles.snapshotHash(base), app.title, "Kit Atelier: ${aesthetic.name}", listOf("Actualizar tokens CSS y componentes reutilizables sin regenerar lógica."), ops)
+            CodeProposal.apply(base, proposal, ops.map { it.path }.toSet())
+            persistApp(app.copy(pendingProposal = proposal.encode(), updatedAtMillis = System.currentTimeMillis(),
+                agentHistory = app.agentHistory + CodeAgentTurn("assistant", proposal.summary)), app)
+            _uiState.update { it.copy(workspaceTab = 3) }
         }
     }
 
@@ -618,37 +635,51 @@ class CodeStudioViewModel(
         }
     }
 
-    fun updateManualCode(newHtmlCode: String) {
-        if (_uiState.value.isGenerating || _uiState.value.isCommitting) return
-        val appId = _uiState.value.selectedAppId ?: return
-        val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
-        val clean = newHtmlCode
-        if (clean.isBlank() || clean == currentApp.htmlCode) return
+    fun updateManualCode(newHtmlCode: String) = saveProjectFile(CodeProjectFiles.ENTRY, newHtmlCode)
 
+    fun saveProjectFile(path: String, content: String) { mutateProjectFiles("Edición manual de $path") { files ->
+        CodeProjectFiles.validatePath(path)
+        require(path in files) { "El archivo ya no existe." }
+        files + (path to content)
+    } }
+
+    fun createProjectFile(path: String) { mutateProjectFiles("Crear $path") { files ->
+        CodeProjectFiles.validatePath(path)
+        require(path !in files && !CodeProjectFiles.isBinary(path)) { "Importa las imágenes desde el selector de archivos." }
+        files + (path to if (path.endsWith(".json")) "{}" else "")
+    } }
+
+    fun importProjectAsset(path: String, bytes: ByteArray) { mutateProjectFiles("Importar $path") { files ->
+        CodeProjectFiles.validatePath(path)
+        require(path !in files) { "Ese nombre ya existe." }
+        files + (path to CodeProjectFiles.assetContent(path, bytes))
+    } }
+
+    fun renameProjectFile(from: String, to: String) { mutateProjectFiles("Renombrar $from a $to") { files ->
+        CodeProjectFiles.validatePath(to)
+        require(from != CodeProjectFiles.ENTRY && from in files && to !in files && CodeProjectFiles.isBinary(from) == CodeProjectFiles.isBinary(to)) { "No se puede renombrar ese archivo." }
+        (files - from) + (to to files.getValue(from))
+    } }
+
+    fun deleteProjectFile(path: String) { mutateProjectFiles("Eliminar $path") { files ->
+        require(path != CodeProjectFiles.ENTRY && path in files) { "No se puede eliminar ese archivo." }
+        files - path
+    } }
+
+    private fun mutateProjectFiles(summary: String, transform: (Map<String,String>) -> Map<String,String>) {
+        val app = activeProject() ?: return
         launchMutation {
+            require(app.pendingProposal == null) { "Resuelve primero la propuesta pendiente del agente." }
+            val result = transform(app.projectFiles())
+            CodeProjectFiles.validate(result)
+            if (result == app.projectFiles()) return@launchMutation
+            val html = result.getValue(CodeProjectFiles.ENTRY)
+            val extras = result - CodeProjectFiles.ENTRY
+            val next = (app.versions.maxOfOrNull { it.versionNumber } ?: 0) + 1
             val now = System.currentTimeMillis()
-            val nextVersionNum = (currentApp.versions.maxOfOrNull { it.versionNumber } ?: 0) + 1
-            val vManual = OrbitCodeAppVersion(
-                versionNumber = nextVersionNum,
-                prompt = "Edición manual en editor",
-                summary = "Código editado manualmente",
-                htmlCode = clean,
-                timestampMillis = now
-            )
-            persistApp(
-                currentApp.copy(
-                    htmlCode = clean,
-                    updatedAtMillis = now,
-                    versions = currentApp.versions + vManual
-                ), currentApp
-            )
-            _uiState.update {
-                it.copy(
-                    consoleErrors = emptyList(),
-                    previewReloadNonce = it.previewReloadNonce + 1,
-                    statusMessage = "Cambios manuales guardados en v$nextVersionNum."
-                )
-            }
+            val revision = OrbitCodeAppVersion(next, summary, summary, html, now, files = extras)
+            persistApp(app.copy(htmlCode = html, files = extras, updatedAtMillis = now, versions = app.versions + revision), app)
+            _uiState.update { it.copy(consoleErrors = emptyList(), previewReloadNonce = it.previewReloadNonce + 1, statusMessage = "v$next · $summary") }
         }
     }
 
@@ -657,17 +688,20 @@ class CodeStudioViewModel(
         val appId = _uiState.value.selectedAppId ?: return
         val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
         launchMutation {
+            require(currentApp.pendingProposal == null) { "Resuelve primero la propuesta pendiente." }
             val now = System.currentTimeMillis()
             persistApp(
                 currentApp.copy(
                     htmlCode = version.htmlCode,
+                    files = version.files,
                     updatedAtMillis = now,
                     versions = currentApp.versions + OrbitCodeAppVersion(
                         versionNumber = (currentApp.versions.maxOfOrNull { it.versionNumber } ?: 0) + 1,
                         prompt = "Restauración de v${version.versionNumber}",
                         summary = "Versión restaurada",
                         htmlCode = version.htmlCode,
-                        timestampMillis = now
+                        timestampMillis = now,
+                        files = version.files
                     )
                 ), currentApp
             )
@@ -703,6 +737,7 @@ class CodeStudioViewModel(
             val copyApp = app.copy(
                 id = "app_" + java.util.UUID.randomUUID().toString(),
                 title = app.title.take(40) + " (Copia)",
+                pendingProposal = null,
                 createdAtMillis = now,
                 updatedAtMillis = now
             )
@@ -767,6 +802,8 @@ class CodeStudioViewModel(
             _uiState.update {
                 it.copy(
                     selectedAppId = newId,
+                    contextFiles = null,
+                    includeAgentHistory = true,
                     workspaceTab = 0,
                     previewReloadNonce = it.previewReloadNonce + 1,
                     statusMessage = "\"$title\" importada y abierta."
@@ -828,7 +865,8 @@ class CodeStudioViewModel(
         val base = buildString {
             appendLine("Eres ORBIT Code Studio, un ingeniero senior frontend/producto que construye aplicaciones web móviles autocontenidas de nivel producción.")
             appendLine("Reglas técnicas ESTRICTAS:")
-            appendLine("1. Devuelve SIEMPRE un único archivo HTML5 completo (`<!DOCTYPE html>`) con todo el CSS (`<style>`) y JavaScript (`<script>`) embebidos inline.")
+            appendLine("1. Devuelve únicamente un objeto JSON completo, con esta estructura exacta: {\"title\":\"Proyecto\",\"summary\":\"Resumen\",\"plan\":[\"Paso\"],\"operations\":[{\"action\":\"create\",\"path\":\"index.html\",\"content\":\"<!DOCTYPE html><html>...</html>\"}]}.") 
+            appendLine("Acciones: create (archivo nuevo), update (archivo existente, contenido completo), delete (sin content). No devuelvas archivos que no cambian. Cada ruta debe ser relativa y única. Crea index.html completo con CSS, JS, JSON y SVG locales. No shell, npm, dependencias externas ni operaciones sobre imágenes binarias.")
             appendLine("2. PROHIBIDO depender de CDNs externos, librerías de internet, Google Fonts externos o imágenes remotas rotas: usa CSS puro, Canvas/SVG inline y JavaScript vanilla limpio para que funcione 100% offline dentro de WebView.")
             appendLine("3. Incluye `<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\">` y diseño mobile-first cómodo con botones táctiles amplios (>=44px).")
             appendLine("4. Usa `localStorage` con `try/catch` cuando la app necesite guardar datos entre recargas.")
@@ -842,60 +880,11 @@ class CodeStudioViewModel(
                 appendLine("- Primario: ${c.primaryHex} (texto sobre primario: ${c.onPrimaryHex}) · Secundario: ${c.secondaryHex} · Terciario: ${c.tertiaryHex}")
                 appendLine("- Texto principal: ${c.textPrimaryHex} · Secundario: ${c.textSecondaryHex} · Borde: ${c.borderHex}")
                 appendLine("- Material y geometría: ${activeAesthetic.surfaceTreatment.label}, radio tarjetas ${activeAesthetic.shapes.cardCornerDp}px, sombra sólida ${activeAesthetic.shapes.hardShadowOffsetDp}px.")
+                appendLine("- Puedes usar orbit/atelier.css y sus variables --orbit-background, --orbit-primary, --orbit-on-primary, --orbit-text, --orbit-surface, --orbit-radius; clases orbit-card, orbit-button, orbit-input, orbit-surface. En nuevos proyectos se añadirá la hoja oficial al guardado.")
                 appendLine("- Filosofía estética: ${activeAesthetic.subtitle}. Aplica esta identidad en serio en botones, tarjetas, fondos, brillos, bordes y animaciones CSS.")
             }
         }
-        val memConfig = container.memoryStore.getCurrentConfig()
-        val storedMemories = container.memoryStore.getCurrentMemories()
-        return SmartMemoryEngine.composeSystemPrompt(
-            basePrompt = base,
-            config = memConfig,
-            memories = storedMemories,
-            isSingulus = false
-        )
-    }
-
-    private data class ParsedCodeOutput(
-        val title: String,
-        val summary: String,
-        val htmlCode: String
-    )
-
-    private fun parseGeneratedAppOutput(
-        raw: String,
-        fallbackTitle: String,
-        fallbackSummary: String
-    ): ParsedCodeOutput {
-        val titleMatch = Regex("(?im)^TITLE:\\s*(.+)$").find(raw)
-        val summaryMatch = Regex("(?im)^SUMMARY:\\s*(.+)$").find(raw)
-        val title = titleMatch?.groupValues?.getOrNull(1)?.trim()
-            ?.take(48)?.ifBlank { fallbackTitle } ?: fallbackTitle
-        val summary = summaryMatch?.groupValues?.getOrNull(1)?.trim()
-            ?.take(160)?.ifBlank { fallbackSummary } ?: fallbackSummary
-
-        val fencedHtml = Regex("```(?:html|HTML)?\\s*([\\s\\S]*?)```").find(raw)
-            ?.groupValues?.getOrNull(1)?.trim()
-
-        val extracted = when {
-            !fencedHtml.isNullOrBlank() && fencedHtml.contains("<", ignoreCase = true) -> fencedHtml
-            raw.contains("<!DOCTYPE", ignoreCase = true) -> {
-                val start = raw.indexOf("<!DOCTYPE", ignoreCase = true)
-                val end = raw.lastIndexOf("</html>", ignoreCase = true)
-                if (end > start) raw.substring(start, end + 7) else raw.substring(start)
-            }
-            raw.contains("<html", ignoreCase = true) -> {
-                val start = raw.indexOf("<html", ignoreCase = true)
-                val end = raw.lastIndexOf("</html>", ignoreCase = true)
-                if (end > start) raw.substring(start, end + 7) else raw.substring(start)
-            }
-            else -> ""
-        }.trim()
-
-        return ParsedCodeOutput(
-            title = title,
-            summary = summary,
-            htmlCode = extracted
-        )
+        return base
     }
 
     companion object {

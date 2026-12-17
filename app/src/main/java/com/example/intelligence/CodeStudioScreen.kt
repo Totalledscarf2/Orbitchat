@@ -1,14 +1,8 @@
 package com.example.intelligence
 
-import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.webkit.ConsoleMessage
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -93,7 +87,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.atelier.LocalOrbitAesthetic
 import com.example.atelier.OrbitActionButton
@@ -105,6 +98,8 @@ import com.example.atelier.cardShape
 import com.example.atelier.chipShape
 import com.example.core.local.OrbitCodeApp
 import com.example.core.local.OrbitCodeAppVersion
+import com.example.core.local.CodeProjectFiles
+import com.example.core.local.projectFiles
 import com.example.core.network.AiModelDescriptor
 import com.example.customization.LocalOrbitProfile
 import java.text.SimpleDateFormat
@@ -225,7 +220,17 @@ fun CodeStudioScreen(
                 onConsoleError = viewModel::reportConsoleError,
                 onFixConsoleErrors = { viewModel.fixConsoleErrors(aes) },
                 onIterate = { prompt -> viewModel.iterateOnActiveApp(prompt, aes) },
-                onSaveManualCode = viewModel::updateManualCode,
+                onSaveFile = viewModel::saveProjectFile,
+                onCreateFile = viewModel::createProjectFile,
+                onRenameFile = viewModel::renameProjectFile,
+                onDeleteFile = viewModel::deleteProjectFile,
+                onImportAsset = viewModel::importProjectAsset,
+                onContextFile = viewModel::setContextFile,
+                onHistory = viewModel::setIncludeAgentHistory,
+                onInstructions = viewModel::saveAgentInstructions,
+                onApplyProposal = viewModel::applyProposal,
+                onDiscardProposal = viewModel::discardProposal,
+                onAtelier = { viewModel.proposeAtelier(aes) },
                 onRestoreVersion = viewModel::restoreVersion,
                 onRenameApp = viewModel::renameActiveApp,
                 onExportHtml = {
@@ -723,7 +728,17 @@ private fun CodeAppWorkspaceContent(
     onConsoleError: (String) -> Unit,
     onFixConsoleErrors: () -> Unit,
     onIterate: (String) -> Unit,
-    onSaveManualCode: (String) -> Unit,
+    onSaveFile: (String, String) -> Unit,
+    onCreateFile: (String) -> Unit,
+    onRenameFile: (String, String) -> Unit,
+    onDeleteFile: (String) -> Unit,
+    onImportAsset: (String, ByteArray) -> Unit,
+    onContextFile: (String, Boolean) -> Unit,
+    onHistory: (Boolean) -> Unit,
+    onInstructions: (String) -> Unit,
+    onApplyProposal: (Set<String>) -> Unit,
+    onDiscardProposal: () -> Unit,
+    onAtelier: () -> Unit,
     onRestoreVersion: (OrbitCodeAppVersion) -> Unit,
     onRenameApp: (String) -> Unit,
     onExportHtml: () -> Unit,
@@ -734,6 +749,25 @@ private fun CodeAppWorkspaceContent(
     val c = aes.colors
     var iterateDraft by rememberSaveable(app.id) { mutableStateOf("") }
     var showRenameDialog by remember { mutableStateOf(false) }
+    var editorDirty by remember(app.id) { mutableStateOf(false) }
+    var pendingNavigation by remember(app.id) { mutableStateOf<Int?>(null) }
+    fun requestTab(tab: Int) {
+        if (editorDirty && tab != uiState.workspaceTab) pendingNavigation = tab
+        else onSelectTab(tab)
+    }
+    fun requestBack() {
+        if (editorDirty) pendingNavigation = -1 else onBackToMyApps()
+    }
+    BackHandler(enabled = editorDirty) { requestBack() }
+    pendingNavigation?.let { target ->
+        AlertDialog(onDismissRequest = { pendingNavigation = null }, title = { Text("Cambios sin guardar") },
+            text = { Text("¿Descartar el borrador del editor antes de salir?") },
+            confirmButton = { TextButton(onClick = {
+                editorDirty = false; pendingNavigation = null
+                if (target == -1) onBackToMyApps() else onSelectTab(target)
+            }) { Text("Descartar") } },
+            dismissButton = { TextButton(onClick = { pendingNavigation = null }) { Text("Cancelar") } })
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
         // Workspace header bar
@@ -744,7 +778,7 @@ private fun CodeAppWorkspaceContent(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 IconButton(
-                    onClick = onBackToMyApps,
+                    onClick = { requestBack() },
                     modifier = Modifier.testTag("code_workspace_back_button")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver a Mis apps", tint = c.textPrimary)
@@ -774,7 +808,7 @@ private fun CodeAppWorkspaceContent(
                 IconButton(onClick = onPickModel) {
                     Icon(Icons.Default.AutoAwesome, contentDescription = "Cambiar modelo", tint = accent)
                 }
-                IconButton(onClick = onExportHtml) {
+                IconButton(onClick = onExportHtml, enabled = app.files.isEmpty()) {
                     Icon(Icons.Default.Download, contentDescription = "Exportar archivo HTML", tint = c.secondary)
                 }
             }
@@ -782,8 +816,11 @@ private fun CodeAppWorkspaceContent(
 
         Spacer(Modifier.height(8.dp))
 
-        TextButton(onClick = onGenerationSettings, enabled = !uiState.isGenerating && !uiState.isResolvingModel) {
-            Text("Parámetros · ${uiState.maxTokens} tokens · T ${"%.2f".format(uiState.temperature)}")
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            TextButton(onClick = onGenerationSettings, enabled = !uiState.isGenerating && !uiState.isResolvingModel) {
+                Text("Parámetros · ${uiState.maxTokens} tokens · T ${"%.2f".format(uiState.temperature)}")
+            }
+            TextButton(onClick = onAtelier, enabled = !uiState.isGenerating && !uiState.isCommitting && app.pendingProposal == null && !editorDirty) { Text("Aplicar Atelier") }
         }
         // Tab switcher: Preview | Código | Versiones
         Row(
@@ -794,22 +831,25 @@ private fun CodeAppWorkspaceContent(
         ) {
             OrbitFilterChip(
                 selected = uiState.workspaceTab == 0,
-                onClick = { onSelectTab(0) },
+                onClick = { requestTab(0) },
                 label = "Preview en vivo",
                 accent = accent
             )
             OrbitFilterChip(
                 selected = uiState.workspaceTab == 1,
-                onClick = { onSelectTab(1) },
-                label = "Código (${app.htmlCode.lines().size} líneas)",
+                onClick = { requestTab(1) },
+                label = "Archivos (${app.files.size + 1})",
                 accent = accent
             )
             OrbitFilterChip(
                 selected = uiState.workspaceTab == 2,
-                onClick = { onSelectTab(2) },
+                onClick = { requestTab(2) },
                 label = "Versiones (${app.versions.size})",
                 accent = accent
             )
+            OrbitFilterChip(selected = uiState.workspaceTab == 3, onClick = { requestTab(3) },
+                label = if (app.pendingProposal != null) "Agente · cambios pendientes" else "Agente", accent = accent)
+            OrbitFilterChip(selected = uiState.workspaceTab == 4, onClick = { requestTab(4) }, label = "Code Doctor", accent = accent)
         }
 
         uiState.statusMessage?.let { msg ->
@@ -840,9 +880,13 @@ private fun CodeAppWorkspaceContent(
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (uiState.workspaceTab) {
-                0 -> LiveAppPreviewTab(
+                0 -> CodeStudioPreviewPanel(
                     appId = previewId,
-                    htmlCode = app.htmlCode,
+                    files = app.projectFiles(),
+                    onVisualSelection = { info ->
+                        iterateDraft = "Modifica este elemento: $info\nCambio solicitado: "
+                        onSelectTab(3)
+                    },
                     reloadNonce = uiState.previewReloadNonce,
                     consoleErrors = uiState.consoleErrors,
                     isGenerating = uiState.isGenerating,
@@ -852,18 +896,18 @@ private fun CodeAppWorkspaceContent(
                     onFixErrorsWithAi = onFixConsoleErrors,
                     onInspectCode = { onSelectTab(1) }
                 )
-                1 -> CodeInspectorAndEditorTab(
-                    htmlCode = app.htmlCode,
-                    accent = accent,
-                    onSaveManualCode = onSaveManualCode,
-                    enabled = !uiState.isGenerating
-                )
+                1 -> CodeProjectFilesPanel(app, accent, !uiState.isGenerating && !uiState.isCommitting && app.pendingProposal == null,
+                    onSaveFile, onCreateFile, onRenameFile, onDeleteFile, onImportAsset, { editorDirty = it })
+                3 -> CodeAgentPanel(app, uiState, !uiState.isGenerating && !uiState.isCommitting, previewId, accent,
+                    onContextFile, onHistory, onInstructions, onApplyProposal, onDiscardProposal)
+                4 -> CodeDoctorPanel(app, uiState.consoleErrors, !uiState.isGenerating && !uiState.isCommitting, onIterate)
                 else -> AppVersionsTab(
                     versions = app.versions,
                     currentHtml = app.htmlCode,
+                    currentFiles = app.files,
                     accent = accent,
                     onRestore = onRestoreVersion,
-                    enabled = !uiState.isGenerating
+                    enabled = !uiState.isGenerating && !uiState.isCommitting && app.pendingProposal == null
                 )
             }
         }
@@ -918,7 +962,7 @@ private fun CodeAppWorkspaceContent(
                 )
             }
 
-            val canSend = iterateDraft.isNotBlank() && !uiState.isGenerating && !uiState.isResolvingModel && !uiState.modelUnavailable
+            val canSend = iterateDraft.isNotBlank() && !uiState.isGenerating && !uiState.isCommitting && !uiState.isResolvingModel && !uiState.modelUnavailable && app.pendingProposal == null && !editorDirty
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -982,140 +1026,14 @@ private fun CodeAppWorkspaceContent(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun LiveAppPreviewTab(
-    appId: String,
-    htmlCode: String,
-    reloadNonce: Int,
-    consoleErrors: List<String>,
-    isGenerating: Boolean,
-    accent: Color,
-    onReload: () -> Unit,
-    onConsoleError: (String) -> Unit,
-    onFixErrorsWithAi: () -> Unit,
-    onInspectCode: () -> Unit
-) {
-    val aes = LocalOrbitAesthetic.current
-    val c = aes.colors
-
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OrbitFilterChip(selected = false, onClick = onReload, label = "Recargar", accent = accent)
-                OrbitFilterChip(selected = false, onClick = onInspectCode, label = "Ver código", accent = c.secondary)
-            }
-            Text("Sandbox WebView", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
-        }
-
-        if (consoleErrors.isNotEmpty()) {
-            OrbitPanel(accentColor = MaterialTheme.colorScheme.error, contentPadding = PaddingValues(10.dp)) {
-                Text(
-                    text = "Error detectado en consola: ${consoleErrors.first()}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(6.dp))
-                OrbitActionButton(
-                    text = if (isGenerating) "Corrigiendo..." else "Corregir error con IA",
-                    icon = Icons.Default.AutoAwesome,
-                    enabled = !isGenerating,
-                    accent = MaterialTheme.colorScheme.error,
-                    onClick = onFixErrorsWithAi,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        Surface(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .clip(aes.cardShape()),
-            shape = aes.cardShape(),
-            border = BorderStroke(1.2.dp, c.border),
-            color = c.surfaceOpaque
-        ) {
-            val origin = remember(appId) { "https://app-" + java.security.MessageDigest.getInstance("SHA-256").digest(appId.toByteArray(Charsets.UTF_8)).take(16).joinToString("") { "%02x".format(it.toInt() and 0xff) } + ".orbit.invalid/" }
-            androidx.compose.runtime.key(appId) {
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.allowFileAccess = false
-                        settings.allowContentAccess = false
-                        settings.blockNetworkLoads = true
-                        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        settings.javaScriptCanOpenWindowsAutomatically = false
-                        settings.setSupportMultipleWindows(false)
-                        settings.mediaPlaybackRequiresUserGesture = true
-                        setDownloadListener { _, _, _, _, _ -> }
-                        @Suppress("DEPRECATION")
-                        settings.allowFileAccessFromFileURLs = false
-                        @Suppress("DEPRECATION")
-                        settings.allowUniversalAccessFromFileURLs = false
-                        settings.loadsImagesAutomatically = true
-                        settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = true
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
-
-                            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
-                                val scheme = request?.url?.scheme
-                                if (scheme == "data" || scheme == "blob" || scheme == "about") return null
-                                return android.webkit.WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), java.io.ByteArrayInputStream(byteArrayOf()))
-                            }
-                        }
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                                if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                                    onConsoleError("Línea ${consoleMessage.lineNumber()}: ${consoleMessage.message().orEmpty()}")
-                                }
-                                return super.onConsoleMessage(consoleMessage)
-                            }
-                        }
-                    }
-                },
-                update = { webView ->
-                    val sig = "${com.example.core.local.codeStudioHash(htmlCode)}_$reloadNonce"
-                    if (webView.tag != sig) {
-                        webView.tag = sig
-                        webView.loadDataWithBaseURL(
-                            origin,
-                            htmlCode,
-                            "text/html",
-                            "UTF-8",
-                            null
-                        )
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-                onReset = null,
-                onRelease = { view ->
-                    view.stopLoading()
-                    view.webChromeClient = null
-                    view.removeAllViews()
-                    view.destroy()
-                }
-            )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CodeInspectorAndEditorTab(
+internal fun CodeInspectorAndEditorTab(
     htmlCode: String,
     accent: Color,
     onSaveManualCode: (String) -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    fileName: String = "index.html",
+    onDirty: (Boolean) -> Unit = {}
 ) {
     val aes = LocalOrbitAesthetic.current
     val c = aes.colors
@@ -1127,6 +1045,7 @@ private fun CodeInspectorAndEditorTab(
     var showSearch by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var replacement by remember { mutableStateOf("") }
+    androidx.compose.runtime.LaunchedEffect(draft.text, htmlCode) { onDirty(draft.text != htmlCode) }
     val matches = remember(draft.text, query) { codeStudioMatchOffsets(draft.text, query) }
     val style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp, color = c.textPrimary)
     val highlighted = remember(htmlCode, c.primary, c.secondary, c.tertiary, c.textPrimary, c.textSecondary) {
@@ -1143,7 +1062,7 @@ private fun CodeInspectorAndEditorTab(
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("index.html", style = MaterialTheme.typography.labelMedium, color = accent)
+            Text(fileName, style = MaterialTheme.typography.labelMedium, color = accent)
             TextButton(onClick = {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("ORBIT App HTML", draft.text))
@@ -1151,7 +1070,7 @@ private fun CodeInspectorAndEditorTab(
             }) { Text("Copiar") }
             TextButton(onClick = { showSearch = !showSearch }) { Text("Buscar") }
             if (isEditing) {
-                TextButton(onClick = { onSaveManualCode(draft.text); isEditing = false }, enabled = enabled && draft.text.isNotBlank()) { Text("Guardar") }
+                TextButton(onClick = { onSaveManualCode(draft.text); isEditing = false }, enabled = enabled && (fileName != CodeProjectFiles.ENTRY || draft.text.isNotBlank())) { Text("Guardar") }
                 TextButton(onClick = { draft = TextFieldValue(htmlCode); undo = emptyList(); redo = emptyList(); isEditing = false }) { Text("Descartar") }
             } else TextButton(onClick = { isEditing = true }, enabled = enabled) { Text("Editar") }
         }
@@ -1198,6 +1117,7 @@ private fun CodeInspectorAndEditorTab(
 private fun AppVersionsTab(
     versions: List<OrbitCodeAppVersion>,
     currentHtml: String,
+    currentFiles: Map<String, String>,
     accent: Color,
     onRestore: (OrbitCodeAppVersion) -> Unit,
     enabled: Boolean = true
@@ -1214,7 +1134,7 @@ private fun AppVersionsTab(
             val timeLabel = remember(ver.timestampMillis) {
                 SimpleDateFormat("dd MMM · HH:mm", Locale.getDefault()).format(Date(ver.timestampMillis))
             }
-            val isCurrent = ver.htmlCode == currentHtml
+            val isCurrent = ver.htmlCode == currentHtml && ver.files == currentFiles
             OrbitPanel(accentColor = if (isCurrent) accent else c.border) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
