@@ -12,7 +12,6 @@ import com.example.core.local.OrbitCodeApp
 import com.example.core.local.OrbitCodeAppVersion
 import com.example.core.network.AiModelDescriptor
 import com.example.core.network.SecretsConfig
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -21,8 +20,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import com.example.core.firebase.CodeCloudSnapshot
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -44,7 +47,10 @@ data class CodeStudioUiState(
     val consoleErrors: List<String> = emptyList(),
     val previewReloadNonce: Int = 0,
     val errorMessage: String? = null,
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val syncMessage: String? = null,
+    val pendingSync: Int = 0,
+    val isSyncing: Boolean = false
 )
 
 class CodeStudioViewModel(
@@ -54,6 +60,7 @@ class CodeStudioViewModel(
 
     private val prefs = container.appContext.getSharedPreferences("orbit_code_studio_settings", android.content.Context.MODE_PRIVATE)
     private val settingsScope = currentUserId ?: "local_guest"
+    fun previewScope(appId: String): String = "$settingsScope:$appId"
     private fun settingsKey(appId: String?) = "$settingsScope:${appId ?: "new"}:"
     private val _uiState = MutableStateFlow(CodeStudioUiState())
     private var generationJob: Job? = null
@@ -61,49 +68,142 @@ class CodeStudioViewModel(
     private var modelSelectionSequence = 0L
     val uiState: StateFlow<CodeStudioUiState> = _uiState.asStateFlow()
 
-    val savedApps: StateFlow<List<OrbitCodeApp>> = (
-        if (currentUserId.isNullOrBlank()) container.codeAppsStore.appsFlow
-            .catch { emit(emptyList()) }
-        else container.firestoreRepo.observeCodeApps(currentUserId)
-            .catch { err ->
-                if (err is CancellationException && extractFirestore(err) == null) throw err
-                emit(emptyList())
-            }
-        )
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    private val uid = currentUserId?.takeIf { it.isNotBlank() }
+    private val store = container.codeAppsStore
+    private val syncMutex = Mutex()
+    private val uploadMutex = Mutex()
+    private var cloudJob: Job? = null
+    private val _savedApps = MutableStateFlow<List<OrbitCodeApp>>(emptyList())
+    val savedApps: StateFlow<List<OrbitCodeApp>> = _savedApps.asStateFlow()
 
+    // The scoped database is the source of truth. Remote failures never replace
+    // it with an empty list. Keep the last readable catalogue on local errors.
     init {
-        if (!currentUserId.isNullOrBlank()) {
-            viewModelScope.launch {
-                runCatching {
-                    val cloudApps = container.firestoreRepo.observeCodeApps(currentUserId).first()
-                    val cloudIds = cloudApps.map { it.id }.toSet()
-                    val localApps = container.codeAppsStore.appsFlow.first()
-                    localApps.filter { it.id !in cloudIds }.forEach { localApp ->
-                        container.firestoreRepo.saveCodeApp(localApp)
-                    }
-                }
+        viewModelScope.launch {
+            store.observeRecords(uid).retryWhen { error, _ ->
+                if (error is CancellationException) throw error
+                _uiState.update { it.copy(errorMessage = "No se pudo leer Code Studio: ${error.localizedMessage.orEmpty()}. Se conserva el respaldo.") }
+                delay(3000)
+                true
+            }.collect { rows ->
+                _savedApps.value = rows.filterNot { it.deleted }.map { it.app }
+                _uiState.update { it.copy(pendingSync = rows.count { row -> row.pending }) }
+            }
+        }
+        uid?.let { startCloudObserver(it) }
+    }
+
+    private suspend fun cacheSnapshot(account: String, snapshot: CodeCloudSnapshot) {
+        syncMutex.withLock {
+            val known = store.records(account).map { it.app.id }.toSet()
+            snapshot.records.filter { snapshot.authoritative || it.app.id !in known }.forEach { remote ->
+                store.cacheRemote(account, remote.app, remote.token)
+            }
+            if (snapshot.authoritative) {
+                snapshot.tombstones.forEach { (id, token) -> store.cacheTombstone(account, id, token) }
             }
         }
     }
 
-    private fun extractFirestore(error: Throwable): FirebaseFirestoreException? =
-        generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
-
-    private suspend fun persistApp(app: OrbitCodeApp) {
-        container.codeAppsStore.upsertApp(app)
-        if (!currentUserId.isNullOrBlank()) {
-            container.firestoreRepo.saveCodeApp(app).onFailure { error ->
-                _uiState.update { it.copy(errorMessage = "Guardado local; falló la sincronización: ${error.localizedMessage.orEmpty()}") }
+    private fun startCloudObserver(account: String) {
+        cloudJob?.cancel()
+        cloudJob = viewModelScope.launch {
+            try {
+                container.firestoreRepo.observeCodeAppSnapshots(account).collect { snapshot ->
+                    cacheSnapshot(account, snapshot)
+                    if (snapshot.authoritative) {
+                        // Do not erase an explicit error or conflict.
+                        _uiState.update { state ->
+                            if (state.pendingSync == 0) state.copy(syncMessage = snapshot.warning) else state
+                        }
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+              catch (e: Exception) {
+                _uiState.update { it.copy(syncMessage = "Sincronización no disponible. Los proyectos locales siguen accesibles. Puedes reintentar.") }
+                // Older rules still allow the legacy collection to be read.
+                // Never use an incomplete fallback listing to remove v2 data.
+                try {
+                    container.firestoreRepo.observeLegacyCodeAppSnapshots(account).collect { snapshot ->
+                        syncMutex.withLock {
+                            val known = store.records(account).map { it.app.id }.toSet()
+                            snapshot.records.filter { it.app.id !in known }.forEach { store.cacheRemote(account, it.app, it.token) }
+                        }
+                    }
+                } catch (cancel: CancellationException) { throw cancel }
+                  catch (_: Exception) { /* The local catalogue remains available. */ }
             }
         }
+    }
+
+    fun recoverLegacyProjects() {
+        val account = uid ?: return
+        launchMutation {
+            val recovered = store.records(null).filterNot { it.deleted }
+            if (recovered.isEmpty()) {
+                _uiState.update { it.copy(statusMessage = "No hay proyectos antiguos en este dispositivo.") }
+                return@launchMutation
+            }
+            // Explicit user action; deterministic IDs make retries idempotent.
+            syncMutex.withLock {
+                val existing = store.records(account).map { it.app.id }.toSet()
+                recovered.forEach { record ->
+                    val id = "rec_" + com.example.core.local.codeStudioHash(record.app.id).take(48)
+                    if (id !in existing) store.upsertApp(record.app.copy(id = id, title = record.app.title + " (Recuperada)"), account)
+                }
+            }
+            _uiState.update { it.copy(statusMessage = "Copias recuperadas. Los originales siguen en el almacenamiento local.") }
+            viewModelScope.launch { uploadMutex.withLock { syncPending(account) } }
+        }
+    }
+
+    val hasAccount: Boolean get() = uid != null
+
+    fun retrySync() {
+        val account = uid ?: return
+        if (_uiState.value.isSyncing || _uiState.value.isGenerating || _uiState.value.isCommitting) return
+        startCloudObserver(account)
+        viewModelScope.launch {
+            uploadMutex.withLock { syncPending(account) }
+        }
+    }
+
+    private suspend fun syncPending(account: String) {
+        _uiState.update { it.copy(isSyncing = true) }
+        try {
+            val pending = store.records(account).filter { it.pending }
+            val errors = mutableListOf<String>()
+            for (record in pending) {
+                val result = kotlinx.coroutines.withTimeoutOrNull(60_000L) {
+                    container.firestoreRepo.syncCodeApp(account, record.app, record.baseToken, record.deleted)
+                }
+                if (result?.isSuccess == true) {
+                    store.acknowledge(account, record, result.getOrNull())
+                } else {
+                    errors.add("${record.app.title}: ${result?.exceptionOrNull()?.localizedMessage ?: "sin respuesta de la nube"}")
+                }
+            }
+            _uiState.update { it.copy(syncMessage = if (errors.isEmpty()) null else "Guardado local; pendientes de sincronizar: ${errors.joinToString("; ")}") }
+        } catch (e: CancellationException) { throw e }
+          catch (e: Exception) {
+            _uiState.update { it.copy(syncMessage = "Sincronización pendiente: ${e.localizedMessage.orEmpty()}") }
+        } finally {
+            _uiState.update { it.copy(isSyncing = false) }
+        }
+    }
+
+    private suspend fun persistApp(app: OrbitCodeApp, expected: OrbitCodeApp? = null) {
+        syncMutex.withLock {
+            store.upsertApp(app, uid, expected)
+        }
+        uid?.let { account -> viewModelScope.launch { uploadMutex.withLock { syncPending(account) } } }
     }
 
     private suspend fun removeApp(appId: String) {
-        container.codeAppsStore.deleteApp(appId)
-        if (!currentUserId.isNullOrBlank()) {
-            container.firestoreRepo.deleteCodeApp(appId)
+        syncMutex.withLock {
+            store.deleteApp(appId, uid)
         }
+        uid?.let { account -> viewModelScope.launch { uploadMutex.withLock { syncPending(account) } } }
     }
 
     val catalogModels: StateFlow<List<AiModelDescriptor>> =
@@ -136,7 +236,7 @@ class CodeStudioViewModel(
       catch (e: Exception) { catalogModels.value }
 
     fun selectModelId(id: String) {
-        if (_uiState.value.isGenerating) return
+        if (_uiState.value.isGenerating || _uiState.value.isCommitting) return
         val sequence = ++modelSelectionSequence
         val targetAppId = _uiState.value.selectedAppId
         modelJob?.cancel()
@@ -180,7 +280,7 @@ class CodeStudioViewModel(
     }
 
     fun updateGenerationSettings(temperature: Double, maxTokens: Int, inherit: Boolean) {
-        if (_uiState.value.isGenerating || _uiState.value.isResolvingModel) return
+        if (_uiState.value.isGenerating || _uiState.value.isCommitting || _uiState.value.isResolvingModel) return
         _uiState.update { it.copy(temperature = temperature.coerceIn(0.0, 1.5), maxTokens = maxTokens.coerceIn(256, 65536), inheritActiveAesthetic = inherit) }
         saveSettings(_uiState.value.selectedAppId, _uiState.value)
     }
@@ -201,7 +301,7 @@ class CodeStudioViewModel(
     }
 
     fun openApp(appId: String, initialTab: Int = 0) {
-        if (_uiState.value.isGenerating) return
+        if (_uiState.value.isGenerating || _uiState.value.isCommitting) return
         val app = savedApps.value.firstOrNull { it.id == appId } ?: return
         _uiState.update {
             it.copy(
@@ -216,7 +316,7 @@ class CodeStudioViewModel(
     }
 
     fun closeWorkspaceToMyApps() {
-        if (_uiState.value.isGenerating) return
+        if (_uiState.value.isGenerating || _uiState.value.isCommitting) return
         _uiState.update {
             it.copy(
                 selectedAppId = null,
@@ -252,7 +352,7 @@ class CodeStudioViewModel(
 
     fun createNewApp(rawPrompt: String, activeAesthetic: AestheticPackage) {
         val prompt = rawPrompt.trim()
-        if (prompt.isBlank() || _uiState.value.isGenerating || _uiState.value.isResolvingModel || _uiState.value.modelUnavailable) return
+        if (prompt.isBlank() || _uiState.value.isGenerating || _uiState.value.isCommitting || _uiState.value.isResolvingModel || _uiState.value.modelUnavailable) return
 
         val state = _uiState.value
         val model = state.selectedModel
@@ -307,7 +407,7 @@ class CodeStudioViewModel(
                 }
 
                 val now = System.currentTimeMillis()
-                val newId = "app_${now}_${(100..999).random()}"
+                val newId = "app_" + java.util.UUID.randomUUID().toString()
                 val v1 = OrbitCodeAppVersion(
                     versionNumber = 1,
                     prompt = prompt,
@@ -383,7 +483,7 @@ class CodeStudioViewModel(
         val instruction = rawInstruction.trim()
         val appId = _uiState.value.selectedAppId ?: return
         val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
-        if (instruction.isBlank() || _uiState.value.isGenerating || _uiState.value.isResolvingModel || _uiState.value.modelUnavailable) return
+        if (instruction.isBlank() || _uiState.value.isGenerating || _uiState.value.isCommitting || _uiState.value.isResolvingModel || _uiState.value.modelUnavailable) return
 
         val state = _uiState.value
         val model = state.selectedModel
@@ -470,7 +570,7 @@ class CodeStudioViewModel(
 
                 currentCoroutineContext().ensureActive()
                 _uiState.update { it.copy(isCommitting = true, generationStage = "Guardando versión...") }
-                persistApp(updated)
+                persistApp(updated, currentApp)
                 _uiState.update {
                     it.copy(
                         isGenerating = false,
@@ -506,14 +606,26 @@ class CodeStudioViewModel(
         iterateOnActiveApp(fixPrompt, activeAesthetic)
     }
 
+    private fun launchMutation(block: suspend () -> Unit) {
+        if (_uiState.value.isGenerating || _uiState.value.isCommitting) return
+        _uiState.update { it.copy(isCommitting = true) }
+        viewModelScope.launch {
+            try { block() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = "No se pudo guardar el cambio: ${e.localizedMessage.orEmpty()}") }
+            } finally { _uiState.update { it.copy(isCommitting = false) } }
+        }
+    }
+
     fun updateManualCode(newHtmlCode: String) {
-        if (_uiState.value.isGenerating) return
+        if (_uiState.value.isGenerating || _uiState.value.isCommitting) return
         val appId = _uiState.value.selectedAppId ?: return
         val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
-        val clean = newHtmlCode.trim()
+        val clean = newHtmlCode
         if (clean.isBlank() || clean == currentApp.htmlCode) return
 
-        viewModelScope.launch {
+        launchMutation {
             val now = System.currentTimeMillis()
             val nextVersionNum = (currentApp.versions.maxOfOrNull { it.versionNumber } ?: 0) + 1
             val vManual = OrbitCodeAppVersion(
@@ -528,7 +640,7 @@ class CodeStudioViewModel(
                     htmlCode = clean,
                     updatedAtMillis = now,
                     versions = currentApp.versions + vManual
-                )
+                ), currentApp
             )
             _uiState.update {
                 it.copy(
@@ -541,16 +653,23 @@ class CodeStudioViewModel(
     }
 
     fun restoreVersion(version: OrbitCodeAppVersion) {
-        if (_uiState.value.isGenerating) return
+        if (_uiState.value.isGenerating || _uiState.value.isCommitting) return
         val appId = _uiState.value.selectedAppId ?: return
         val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
-        viewModelScope.launch {
+        launchMutation {
             val now = System.currentTimeMillis()
             persistApp(
                 currentApp.copy(
                     htmlCode = version.htmlCode,
-                    updatedAtMillis = now
-                )
+                    updatedAtMillis = now,
+                    versions = currentApp.versions + OrbitCodeAppVersion(
+                        versionNumber = (currentApp.versions.maxOfOrNull { it.versionNumber } ?: 0) + 1,
+                        prompt = "Restauración de v${version.versionNumber}",
+                        summary = "Versión restaurada",
+                        htmlCode = version.htmlCode,
+                        timestampMillis = now
+                    )
+                ), currentApp
             )
             _uiState.update {
                 it.copy(
@@ -564,22 +683,22 @@ class CodeStudioViewModel(
     }
 
     fun renameActiveApp(newTitle: String) {
-        if (_uiState.value.isGenerating) return
+        if (_uiState.value.isGenerating || _uiState.value.isCommitting) return
         val appId = _uiState.value.selectedAppId ?: return
         val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
         val clean = newTitle.trim().take(48)
         if (clean.isBlank()) return
-        viewModelScope.launch {
+        launchMutation {
             persistApp(
-                currentApp.copy(title = clean, updatedAtMillis = System.currentTimeMillis())
+                currentApp.copy(title = clean, updatedAtMillis = System.currentTimeMillis()), currentApp
             )
             _uiState.update { it.copy(statusMessage = "Nombre actualizado a \"$clean\".") }
         }
     }
 
     fun duplicateApp(app: OrbitCodeApp) {
-        if (_uiState.value.isGenerating) return
-        viewModelScope.launch {
+        if (_uiState.value.isGenerating || _uiState.value.isCommitting) return
+        launchMutation {
             val now = System.currentTimeMillis()
             val copyApp = app.copy(
                 id = "app_" + java.util.UUID.randomUUID().toString(),
@@ -599,8 +718,8 @@ class CodeStudioViewModel(
     }
 
     fun deleteApp(appId: String) {
-        if (_uiState.value.isGenerating) return
-        viewModelScope.launch {
+        if (_uiState.value.isGenerating || _uiState.value.isCommitting) return
+        launchMutation {
             removeApp(appId)
             _uiState.update { state ->
                 state.copy(
@@ -612,18 +731,18 @@ class CodeStudioViewModel(
     }
 
     fun importHtmlApp(fileName: String, htmlCode: String) {
-        if (_uiState.value.isGenerating) return
-        val cleanHtml = htmlCode.trim()
+        if (_uiState.value.isGenerating || _uiState.value.isCommitting) return
+        val cleanHtml = htmlCode
         if (cleanHtml.isBlank()) {
             _uiState.update { it.copy(errorMessage = "El archivo seleccionado está vacío.") }
             return
         }
-        viewModelScope.launch {
+        launchMutation {
             val now = System.currentTimeMillis()
             val title = fileName.substringBeforeLast('.').replace('_', ' ').replace('-', ' ').trim()
                 .ifBlank { "App importada" }
                 .take(48)
-            val newId = "app_${now}_${(100..999).random()}"
+            val newId = "app_" + java.util.UUID.randomUUID().toString()
             val imported = OrbitCodeApp(
                 id = newId,
                 title = title,
@@ -789,3 +908,4 @@ class CodeStudioViewModel(
             }
     }
 }
+

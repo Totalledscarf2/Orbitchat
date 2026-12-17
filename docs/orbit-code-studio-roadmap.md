@@ -4,6 +4,8 @@ Estado: propuesta técnica; los diez ajustes pequeños están incorporados al c�
 
 ## Fase 0 — Estabilización y datos
 
+Implementación candidata y condiciones de despliegue: [fase 0](orbit-code-studio-phase-0.md). La fase no se considera cerrada hasta validar APK, migración, reglas y pruebas manuales.
+
 - Verificar creación, iteración, cancelación antes del guardado, catálogo, preferencias por proyecto, duplicación, búsqueda, edición, deshacer/rehacer y métricas.
 - Ejecutar pruebas unitarias, instrumentadas y manuales con Gemini y OpenRouter. Comprobar pérdida de conexión, límites de contexto/salida, respuesta truncada y errores de sincronización.
 - Aislar el origen y almacenamiento web de cada proyecto; bloquear red y accesos nativos por defecto. Comprobar que la WebView se destruye correctamente. El cambio de origen no migra el localStorage antiguo.
@@ -63,3 +65,4 @@ Criterio de salida: un flujo de tres modelos produce y revisa un parche; el usua
 Fase 0 -> 1 -> 2 -> 3 -> 4 -> 5. Los prototipos visuales pueden adelantarse, pero no se publicarán antes de estabilizar sus dependencias. Cada fase exige tests, compatibilidad de datos, revisión de seguridad, documentación de limitaciones y validación Android. La integración GitHub/publicación y el multiagente implican permisos, cuotas y servicios externos; no se activarán silenciosamente.
 
 Referencia: [Orbit Workflows y Arena](orbit-workflows-arena-plan.md).
+

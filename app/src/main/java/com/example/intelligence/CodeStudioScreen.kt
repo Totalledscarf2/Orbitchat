@@ -135,6 +135,7 @@ fun CodeStudioScreen(
 
     var showModelDialog by remember { mutableStateOf(false) }
     var showGenerationSettings by remember { mutableStateOf(false) }
+    var showRecoveryDialog by remember { mutableStateOf(false) }
     var appToDelete by remember { mutableStateOf<OrbitCodeApp?>(null) }
 
     val importHtmlLauncher = rememberLauncherForActivityResult(
@@ -177,6 +178,19 @@ fun CodeStudioScreen(
     ) {
         Spacer(Modifier.height(6.dp))
 
+        if (viewModel.hasAccount && (uiState.pendingSync > 0 || uiState.syncMessage != null || uiState.isSyncing)) {
+            OrbitPanel(accentColor = accent, contentPadding = PaddingValues(8.dp)) {
+                Text(uiState.syncMessage ?: if (uiState.isSyncing) "Sincronizando proyectos…" else "${uiState.pendingSync} cambios guardados en este dispositivo, pendientes de sincronizar.", style = MaterialTheme.typography.labelMedium, color = c.textPrimary)
+                TextButton(onClick = viewModel::retrySync, enabled = !uiState.isSyncing && !uiState.isGenerating && !uiState.isCommitting) {
+                    Text("Reintentar sincronización")
+                }
+            }
+        }
+        if (activeApp == null && viewModel.hasAccount) {
+            TextButton(onClick = { showRecoveryDialog = true }, enabled = !uiState.isGenerating && !uiState.isCommitting) {
+                Text("Recuperar proyectos locales antiguos")
+            }
+        }
         if (activeApp == null) {
             CodeStudioHomeContent(
                 uiState = uiState,
@@ -199,6 +213,7 @@ fun CodeStudioScreen(
         } else {
             CodeAppWorkspaceContent(
                 app = activeApp,
+                previewId = viewModel.previewScope(activeApp.id),
                 uiState = uiState,
                 accent = accent,
                 onBackToMyApps = { viewModel.closeWorkspaceToMyApps() },
@@ -221,6 +236,18 @@ fun CodeStudioScreen(
                 modifier = Modifier.weight(1f)
             )
         }
+    }
+
+    if (showRecoveryDialog) {
+        AlertDialog(
+            onDismissRequest = { showRecoveryDialog = false },
+            title = { Text("Recuperar proyectos antiguos") },
+            text = { Text("El formato anterior no identificaba la cuenta dueña de los proyectos. Confirma solo si estos proyectos de este dispositivo te pertenecen. Se crearán copias en tu cuenta y se intentará sincronizarlas; los originales locales permanecerán intactos.") },
+            confirmButton = {
+                TextButton(onClick = { showRecoveryDialog = false; viewModel.recoverLegacyProjects() }) { Text("Copiar a mi cuenta") }
+            },
+            dismissButton = { TextButton(onClick = { showRecoveryDialog = false }) { Text("Cancelar") } }
+        )
     }
 
     if (showModelDialog) {
@@ -684,6 +711,7 @@ private fun MyAppCard(
 @Composable
 private fun CodeAppWorkspaceContent(
     app: OrbitCodeApp,
+    previewId: String,
     uiState: CodeStudioUiState,
     accent: Color,
     onBackToMyApps: () -> Unit,
@@ -813,7 +841,7 @@ private fun CodeAppWorkspaceContent(
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (uiState.workspaceTab) {
                 0 -> LiveAppPreviewTab(
-                    appId = app.id,
+                    appId = previewId,
                     htmlCode = app.htmlCode,
                     reloadNonce = uiState.previewReloadNonce,
                     consoleErrors = uiState.consoleErrors,
@@ -1027,6 +1055,8 @@ private fun LiveAppPreviewTab(
                         settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         settings.javaScriptCanOpenWindowsAutomatically = false
                         settings.setSupportMultipleWindows(false)
+                        settings.mediaPlaybackRequiresUserGesture = true
+                        setDownloadListener { _, _, _, _, _ -> }
                         @Suppress("DEPRECATION")
                         settings.allowFileAccessFromFileURLs = false
                         @Suppress("DEPRECATION")
@@ -1035,9 +1065,12 @@ private fun LiveAppPreviewTab(
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = true
                         webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                val scheme = request?.url?.scheme.orEmpty()
-                                return scheme != "data" && scheme != "about" && scheme != "blob"
+                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+
+                            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
+                                val scheme = request?.url?.scheme
+                                if (scheme == "data" || scheme == "blob" || scheme == "about") return null
+                                return android.webkit.WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), java.io.ByteArrayInputStream(byteArrayOf()))
                             }
                         }
                         webChromeClient = object : WebChromeClient() {
@@ -1051,7 +1084,7 @@ private fun LiveAppPreviewTab(
                     }
                 },
                 update = { webView ->
-                    val sig = "${htmlCode.hashCode()}_$reloadNonce"
+                    val sig = "${com.example.core.local.codeStudioHash(htmlCode)}_$reloadNonce"
                     if (webView.tag != sig) {
                         webView.tag = sig
                         webView.loadDataWithBaseURL(
@@ -1064,7 +1097,13 @@ private fun LiveAppPreviewTab(
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
-                onRelease = { view -> view.stopLoading(); view.destroy() }
+                onReset = null,
+                onRelease = { view ->
+                    view.stopLoading()
+                    view.webChromeClient = null
+                    view.removeAllViews()
+                    view.destroy()
+                }
             )
             }
         }
@@ -1272,3 +1311,4 @@ private fun CodeStudioGenerationSettingsDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
 }
+
