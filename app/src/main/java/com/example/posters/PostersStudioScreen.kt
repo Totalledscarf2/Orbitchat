@@ -282,6 +282,7 @@ fun PostersStudioScreen(
                 onUpdateWeight = viewModel::updateAestheticWeight,
                 onParseFreeform = { text -> viewModel.parseFreeformIdea(text, allAesthetics) },
                 onGenerate = { viewModel.generatePosterFromBrief(allAesthetics) },
+                loadModels = viewModel::loadPosterModels,
                 modifier = Modifier.weight(1f)
             )
 

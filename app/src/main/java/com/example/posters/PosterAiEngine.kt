@@ -36,6 +36,12 @@ class PosterAiEngine(
     private val geminiAi: GeminiAiService,
     private val openRouter: com.example.core.network.OpenRouterClient? = null
 ) {
+    suspend fun loadPosterModels(): List<com.example.core.network.AiModelDescriptor> =
+        requireNotNull(openRouter).fetchLiveModels().filter {
+            val output = it.modalityLabel.substringAfter("->", "")
+            output.contains("text", ignoreCase = true) || output.contains("image", ignoreCase = true)
+        }.sortedBy { it.name.lowercase() }
+
     private suspend fun selectedModel(brief: PosterBrief): com.example.core.network.AiModelDescriptor? {
         val id = brief.openRouterModelId.trim()
         if (id.isEmpty()) return null

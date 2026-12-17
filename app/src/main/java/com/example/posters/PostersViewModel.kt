@@ -64,6 +64,8 @@ class PostersViewModel(
     private fun currentRevisionSnapshot(): PosterRevision? =
         _uiState.value.workingRevision ?: _uiState.value.editingProject?.activeRevision
 
+    suspend fun loadPosterModels() = aiEngine.loadPosterModels()
+
     fun clearMessages() {
         _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
     }
