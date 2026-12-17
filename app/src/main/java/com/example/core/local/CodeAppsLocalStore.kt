@@ -16,7 +16,13 @@ data class OrbitCodeAppVersion(
     val prompt: String,
     val summary: String,
     val htmlCode: String,
-    val timestampMillis: Long = System.currentTimeMillis()
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val requestedModelId: String? = null,
+    val resolvedModelId: String? = null,
+    val usageTokens: Long? = null,
+    val tokensEstimated: Boolean = false,
+    val estimatedCostUsd: Double? = null,
+    val elapsedMillis: Long? = null
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("versionNumber", versionNumber)
@@ -24,6 +30,12 @@ data class OrbitCodeAppVersion(
         put("summary", summary)
         put("htmlCode", htmlCode)
         put("timestampMillis", timestampMillis)
+        put("requestedModelId", requestedModelId)
+        put("resolvedModelId", resolvedModelId)
+        put("usageTokens", usageTokens)
+        put("tokensEstimated", tokensEstimated)
+        put("estimatedCostUsd", estimatedCostUsd)
+        put("elapsedMillis", elapsedMillis)
     }
 
     companion object {
@@ -36,7 +48,13 @@ data class OrbitCodeAppVersion(
                 prompt = o.optString("prompt", ""),
                 summary = o.optString("summary", ""),
                 htmlCode = html,
-                timestampMillis = o.optLong("timestampMillis", System.currentTimeMillis())
+                timestampMillis = o.optLong("timestampMillis", System.currentTimeMillis()),
+                requestedModelId = o.optString("requestedModelId").takeIf { it.isNotBlank() },
+                resolvedModelId = o.optString("resolvedModelId").takeIf { it.isNotBlank() },
+                usageTokens = if (o.has("usageTokens") && !o.isNull("usageTokens")) o.optLong("usageTokens") else null,
+                tokensEstimated = o.optBoolean("tokensEstimated"),
+                estimatedCostUsd = if (o.has("estimatedCostUsd") && !o.isNull("estimatedCostUsd")) o.optDouble("estimatedCostUsd").takeIf { it.isFinite() } else null,
+                elapsedMillis = if (o.has("elapsedMillis") && !o.isNull("elapsedMillis")) o.optLong("elapsedMillis") else null
             )
         }
     }
@@ -106,7 +124,7 @@ class CodeAppsLocalStore(context: Context) {
     suspend fun upsertApp(app: OrbitCodeApp) {
         appContext.codeAppsDataStore.edit { prefs ->
             val current = parseApps(prefs[keyAppsJson])
-            val updated = (listOf(app) + current.filterNot { it.id == app.id }).take(35)
+            val updated = listOf(app) + current.filterNot { it.id == app.id }
             prefs[keyAppsJson] = JSONArray(updated.map { it.toJson() }).toString()
         }
     }

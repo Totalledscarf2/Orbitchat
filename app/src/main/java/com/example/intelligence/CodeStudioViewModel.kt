@@ -14,6 +14,9 @@ import com.example.core.network.AiModelDescriptor
 import com.example.core.network.SecretsConfig
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +33,11 @@ data class CodeStudioUiState(
     val workspaceTab: Int = 0, // 0=Preview, 1=Code, 2=Versions
     val selectedModel: AiModelDescriptor = builtInGeminiModels.first(),
     val inheritActiveAesthetic: Boolean = true,
+    val temperature: Double = 0.25,
+    val maxTokens: Int = 8192,
+    val isResolvingModel: Boolean = false,
+    val modelUnavailable: Boolean = false,
+    val isCommitting: Boolean = false,
     val isGenerating: Boolean = false,
     val streamingRawOutput: String = "",
     val generationStage: String? = null,
@@ -44,7 +52,12 @@ class CodeStudioViewModel(
     private val currentUserId: String? = null
 ) : ViewModel() {
 
+    private val prefs = container.appContext.getSharedPreferences("orbit_code_studio_settings", android.content.Context.MODE_PRIVATE)
+    private val settingsScope = currentUserId ?: "local_guest"
+    private fun settingsKey(appId: String?) = "$settingsScope:${appId ?: "new"}:"
     private val _uiState = MutableStateFlow(CodeStudioUiState())
+    private var generationJob: Job? = null
+    private var modelJob: Job? = null
     val uiState: StateFlow<CodeStudioUiState> = _uiState.asStateFlow()
 
     val savedApps: StateFlow<List<OrbitCodeApp>> = (
@@ -59,6 +72,7 @@ class CodeStudioViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     init {
+        restoreSettings(null, builtInGeminiModels.first().id)
         if (!currentUserId.isNullOrBlank()) {
             viewModelScope.launch {
                 runCatching {
@@ -112,12 +126,64 @@ class CodeStudioViewModel(
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), builtInGeminiModels)
 
-    fun selectModel(model: AiModelDescriptor) {
-        _uiState.update { it.copy(selectedModel = model, errorMessage = null) }
+    suspend fun loadModels(): List<AiModelDescriptor> = try {
+        (builtInGeminiModels + container.openRouterClient.fetchLiveModels()).distinctBy { it.id }
+    } catch (e: CancellationException) { throw e }
+      catch (e: Exception) { catalogModels.value }
+
+    fun selectModelId(id: String) {
+        if (_uiState.value.isGenerating) return
+        modelJob?.cancel()
+        modelJob = viewModelScope.launch {
+            _uiState.update { it.copy(isResolvingModel = true, modelUnavailable = false) }
+            try {
+                val chosen = id.ifBlank { builtInGeminiModels.first().id }
+                val model = builtInGeminiModels.firstOrNull { it.id == chosen }
+                    ?: catalogModels.value.firstOrNull { it.id == chosen && it.modalityLabel.substringAfter("->", "").contains("text", true) }
+                    ?: container.openRouterClient.resolveTextModel(chosen)
+                _uiState.update { it.copy(selectedModel = model, modelUnavailable = false, errorMessage = null) }
+                saveSettings(_uiState.value.selectedAppId, _uiState.value)
+            } catch (e: CancellationException) { throw e }
+              catch (e: Exception) { _uiState.update { it.copy(modelUnavailable = true, errorMessage = "No se pudo cargar el modelo elegido. Selecciona otro: ${e.localizedMessage.orEmpty()}") } }
+            finally { _uiState.update { it.copy(isResolvingModel = false) } }
+        }
+    }
+
+    fun selectModel(model: AiModelDescriptor) = selectModelId(model.id)
+
+    private fun saveSettings(appId: String?, state: CodeStudioUiState) {
+        val key = settingsKey(appId)
+        prefs.edit().putString(key + "model", state.selectedModel.id)
+            .putFloat(key + "temperature", state.temperature.toFloat())
+            .putInt(key + "maxTokens", state.maxTokens)
+            .putBoolean(key + "inherit", state.inheritActiveAesthetic).apply()
+    }
+
+    private fun restoreSettings(appId: String?, defaultModelId: String) {
+        val key = settingsKey(appId)
+        _uiState.update { it.copy(
+            temperature = prefs.getFloat(key + "temperature", 0.25f).toDouble().coerceIn(0.0, 1.5),
+            maxTokens = prefs.getInt(key + "maxTokens", 8192).coerceIn(256, 65536),
+            inheritActiveAesthetic = prefs.getBoolean(key + "inherit", true)
+        ) }
+        selectModelId(prefs.getString(key + "model", defaultModelId).orEmpty())
+    }
+
+    fun updateGenerationSettings(temperature: Double, maxTokens: Int, inherit: Boolean) {
+        if (_uiState.value.isGenerating || _uiState.value.isResolvingModel) return
+        _uiState.update { it.copy(temperature = temperature.coerceIn(0.0, 1.5), maxTokens = maxTokens.coerceIn(256, 65536), inheritActiveAesthetic = inherit) }
+        saveSettings(_uiState.value.selectedAppId, _uiState.value)
     }
 
     fun setInheritActiveAesthetic(inherit: Boolean) {
-        _uiState.update { it.copy(inheritActiveAesthetic = inherit) }
+        val state = _uiState.value
+        updateGenerationSettings(state.temperature, state.maxTokens, inherit)
+    }
+
+    fun stopGeneration() {
+        if (!_uiState.value.isGenerating || _uiState.value.isCommitting) return
+        _uiState.update { it.copy(generationStage = "Cancelando generación...") }
+        generationJob?.cancel()
     }
 
     fun setWorkspaceTab(tab: Int) {
@@ -125,6 +191,8 @@ class CodeStudioViewModel(
     }
 
     fun openApp(appId: String, initialTab: Int = 0) {
+        if (_uiState.value.isGenerating) return
+        val app = savedApps.value.firstOrNull { it.id == appId } ?: return
         _uiState.update {
             it.copy(
                 selectedAppId = appId,
@@ -134,9 +202,11 @@ class CodeStudioViewModel(
                 statusMessage = null
             )
         }
+        restoreSettings(appId, app.modelId)
     }
 
     fun closeWorkspaceToMyApps() {
+        if (_uiState.value.isGenerating) return
         _uiState.update {
             it.copy(
                 selectedAppId = null,
@@ -145,6 +215,7 @@ class CodeStudioViewModel(
                 errorMessage = null
             )
         }
+        restoreSettings(null, builtInGeminiModels.first().id)
     }
 
     fun reloadPreview() {
@@ -171,7 +242,7 @@ class CodeStudioViewModel(
 
     fun createNewApp(rawPrompt: String, activeAesthetic: AestheticPackage) {
         val prompt = rawPrompt.trim()
-        if (prompt.isBlank() || _uiState.value.isGenerating) return
+        if (prompt.isBlank() || _uiState.value.isGenerating || _uiState.value.isResolvingModel || _uiState.value.modelUnavailable) return
 
         val state = _uiState.value
         val model = state.selectedModel
@@ -182,10 +253,11 @@ class CodeStudioViewModel(
             return
         }
 
-        viewModelScope.launch {
+        generationJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isGenerating = true,
+                    isCommitting = false,
                     streamingRawOutput = "",
                     generationStage = "Construyendo app con ${model.name}...",
                     errorMessage = null,
@@ -211,20 +283,16 @@ class CodeStudioViewModel(
                     appendLine("```")
                 }
 
-                val rawOutput = executeModelGeneration(
-                    model = model,
-                    systemPrompt = systemPrompt,
-                    userPrompt = userPrompt
-                )
+                val generation = executeModelGeneration(model, systemPrompt, userPrompt, state.temperature, state.maxTokens)
 
                 val parsed = parseGeneratedAppOutput(
-                    raw = rawOutput,
+                    raw = generation.text,
                     fallbackTitle = prompt.take(42),
                     fallbackSummary = "App generada desde cero con ${model.name}."
                 )
 
                 val html = parsed.htmlCode
-                if (html.isBlank()) {
+                if (!isCompleteCodeStudioHtml(html)) {
                     throw IllegalStateException("El modelo no devolvió un documento HTML válido. Intenta describir la app con un poco más de detalle.")
                 }
 
@@ -235,7 +303,13 @@ class CodeStudioViewModel(
                     prompt = prompt,
                     summary = parsed.summary,
                     htmlCode = html,
-                    timestampMillis = now
+                    timestampMillis = now,
+                    requestedModelId = model.id,
+                    resolvedModelId = generation.resolvedModelId,
+                    usageTokens = generation.tokens,
+                    tokensEstimated = generation.tokensEstimated,
+                    estimatedCostUsd = generation.costUsd,
+                    elapsedMillis = generation.elapsedMillis
                 )
                 val app = OrbitCodeApp(
                     id = newId,
@@ -250,7 +324,10 @@ class CodeStudioViewModel(
                     versions = listOf(v1)
                 )
 
+                currentCoroutineContext().ensureActive()
+                _uiState.update { it.copy(isCommitting = true, generationStage = "Guardando aplicación...") }
                 persistApp(app)
+                saveSettings(newId, state)
                 _uiState.update {
                     it.copy(
                         isGenerating = false,
@@ -276,6 +353,7 @@ class CodeStudioViewModel(
                     )
                 }
             } catch (e: CancellationException) {
+                _uiState.update { it.copy(statusMessage = "Generación cancelada.") }
                 throw e
             } catch (e: Exception) {
                 _uiState.update {
@@ -285,6 +363,8 @@ class CodeStudioViewModel(
                         errorMessage = e.localizedMessage ?: "No se pudo generar la aplicación."
                     )
                 }
+            } finally {
+                _uiState.update { it.copy(isGenerating = false, isCommitting = false, generationStage = null, streamingRawOutput = "") }
             }
         }
     }
@@ -293,7 +373,7 @@ class CodeStudioViewModel(
         val instruction = rawInstruction.trim()
         val appId = _uiState.value.selectedAppId ?: return
         val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
-        if (instruction.isBlank() || _uiState.value.isGenerating) return
+        if (instruction.isBlank() || _uiState.value.isGenerating || _uiState.value.isResolvingModel || _uiState.value.modelUnavailable) return
 
         val state = _uiState.value
         val model = state.selectedModel
@@ -304,10 +384,11 @@ class CodeStudioViewModel(
             return
         }
 
-        viewModelScope.launch {
+        generationJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isGenerating = true,
+                    isCommitting = false,
                     streamingRawOutput = "",
                     generationStage = "Aplicando cambio con ${model.name}...",
                     errorMessage = null,
@@ -328,7 +409,7 @@ class CodeStudioViewModel(
                     appendLine()
                     appendLine("Código actual completo de index.html:")
                     appendLine("```html")
-                    appendLine(currentApp.htmlCode.take(26_000))
+                    appendLine(currentApp.htmlCode)
                     appendLine("```")
                     appendLine()
                     appendLine("Devuelve la aplicación COMPLETA actualizada manteniendo todo lo que ya funciona e integrando el cambio pedido.")
@@ -340,20 +421,16 @@ class CodeStudioViewModel(
                     appendLine("```")
                 }
 
-                val rawOutput = executeModelGeneration(
-                    model = model,
-                    systemPrompt = systemPrompt,
-                    userPrompt = userPrompt
-                )
+                val generation = executeModelGeneration(model, systemPrompt, userPrompt, state.temperature, state.maxTokens)
 
                 val parsed = parseGeneratedAppOutput(
-                    raw = rawOutput,
+                    raw = generation.text,
                     fallbackTitle = currentApp.title,
                     fallbackSummary = instruction.take(120)
                 )
 
                 val html = parsed.htmlCode
-                if (html.isBlank()) {
+                if (!isCompleteCodeStudioHtml(html)) {
                     throw IllegalStateException("La respuesta no incluyó el código HTML actualizado.")
                 }
 
@@ -364,7 +441,13 @@ class CodeStudioViewModel(
                     prompt = instruction,
                     summary = parsed.summary,
                     htmlCode = html,
-                    timestampMillis = now
+                    timestampMillis = now,
+                    requestedModelId = model.id,
+                    resolvedModelId = generation.resolvedModelId,
+                    usageTokens = generation.tokens,
+                    tokensEstimated = generation.tokensEstimated,
+                    estimatedCostUsd = generation.costUsd,
+                    elapsedMillis = generation.elapsedMillis
                 )
                 val updated = currentApp.copy(
                     title = parsed.title.ifBlank { currentApp.title },
@@ -372,9 +455,11 @@ class CodeStudioViewModel(
                     modelId = model.id,
                     modelName = model.name,
                     updatedAtMillis = now,
-                    versions = (currentApp.versions + newVersion).takeLast(15)
+                    versions = currentApp.versions + newVersion
                 )
 
+                currentCoroutineContext().ensureActive()
+                _uiState.update { it.copy(isCommitting = true, generationStage = "Guardando versión...") }
                 persistApp(updated)
                 _uiState.update {
                     it.copy(
@@ -387,6 +472,7 @@ class CodeStudioViewModel(
                     )
                 }
             } catch (e: CancellationException) {
+                _uiState.update { it.copy(statusMessage = "Generación cancelada.") }
                 throw e
             } catch (e: Exception) {
                 _uiState.update {
@@ -396,6 +482,8 @@ class CodeStudioViewModel(
                         errorMessage = e.localizedMessage ?: "No se pudo actualizar la aplicación."
                     )
                 }
+            } finally {
+                _uiState.update { it.copy(isGenerating = false, isCommitting = false, generationStage = null, streamingRawOutput = "") }
             }
         }
     }
@@ -409,6 +497,7 @@ class CodeStudioViewModel(
     }
 
     fun updateManualCode(newHtmlCode: String) {
+        if (_uiState.value.isGenerating) return
         val appId = _uiState.value.selectedAppId ?: return
         val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
         val clean = newHtmlCode.trim()
@@ -428,7 +517,7 @@ class CodeStudioViewModel(
                 currentApp.copy(
                     htmlCode = clean,
                     updatedAtMillis = now,
-                    versions = (currentApp.versions + vManual).takeLast(15)
+                    versions = currentApp.versions + vManual
                 )
             )
             _uiState.update {
@@ -442,6 +531,7 @@ class CodeStudioViewModel(
     }
 
     fun restoreVersion(version: OrbitCodeAppVersion) {
+        if (_uiState.value.isGenerating) return
         val appId = _uiState.value.selectedAppId ?: return
         val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
         viewModelScope.launch {
@@ -464,6 +554,7 @@ class CodeStudioViewModel(
     }
 
     fun renameActiveApp(newTitle: String) {
+        if (_uiState.value.isGenerating) return
         val appId = _uiState.value.selectedAppId ?: return
         val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
         val clean = newTitle.trim().take(48)
@@ -477,20 +568,28 @@ class CodeStudioViewModel(
     }
 
     fun duplicateApp(app: OrbitCodeApp) {
+        if (_uiState.value.isGenerating) return
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             val copyApp = app.copy(
-                id = "app_${now}_${(100..999).random()}",
-                title = "${app.title} (Copia)".take(48),
+                id = "app_" + java.util.UUID.randomUUID().toString(),
+                title = app.title.take(40) + " (Copia)",
                 createdAtMillis = now,
                 updatedAtMillis = now
             )
             persistApp(copyApp)
+            val from = settingsKey(app.id)
+            val to = settingsKey(copyApp.id)
+            prefs.edit().putString(to + "model", prefs.getString(from + "model", app.modelId))
+                .putFloat(to + "temperature", prefs.getFloat(from + "temperature", 0.25f))
+                .putInt(to + "maxTokens", prefs.getInt(from + "maxTokens", 8192))
+                .putBoolean(to + "inherit", prefs.getBoolean(from + "inherit", true)).apply()
             _uiState.update { it.copy(statusMessage = "Duplicada en Mis Apps: \"${copyApp.title}\".") }
         }
     }
 
     fun deleteApp(appId: String) {
+        if (_uiState.value.isGenerating) return
         viewModelScope.launch {
             removeApp(appId)
             _uiState.update { state ->
@@ -503,6 +602,7 @@ class CodeStudioViewModel(
     }
 
     fun importHtmlApp(fileName: String, htmlCode: String) {
+        if (_uiState.value.isGenerating) return
         val cleanHtml = htmlCode.trim()
         if (cleanHtml.isBlank()) {
             _uiState.update { it.copy(errorMessage = "El archivo seleccionado está vacío.") }
@@ -546,40 +646,49 @@ class CodeStudioViewModel(
         }
     }
 
+    private data class CodeGeneration(
+        val text: String,
+        val resolvedModelId: String?,
+        val tokens: Long?,
+        val tokensEstimated: Boolean,
+        val costUsd: Double?,
+        val elapsedMillis: Long
+    )
+
     private suspend fun executeModelGeneration(
         model: AiModelDescriptor,
         systemPrompt: String,
-        userPrompt: String
-    ): String {
+        userPrompt: String,
+        temperature: Double,
+        maxTokens: Int
+    ): CodeGeneration {
+        val started = android.os.SystemClock.elapsedRealtime()
+        // Conservative preflight estimate; the provider enforces its real token limits.
+        val estimatedInput = ((systemPrompt.length.toLong() + userPrompt.length) / 3L).coerceAtLeast(1)
+        require(model.contextLength <= 0 || estimatedInput + maxTokens <= model.contextLength) {
+            "El proyecto y el límite de salida no caben aproximadamente en el contexto de ${model.name}. Reduce el límite o elige otro modelo."
+        }
         return if (model.provider == "firebase_ai") {
             var collected = ""
+            var resolved: String? = null
             container.geminiAi.streamChat(
-                modelId = model.id,
-                systemPrompt = systemPrompt,
-                history = emptyList(),
-                userMessage = userPrompt,
-                attachedBitmaps = emptyList(),
-                temperature = 0.25f,
-                maxTokens = 8192
+                modelId = model.id, systemPrompt = systemPrompt, history = emptyList(),
+                userMessage = userPrompt, attachedBitmaps = emptyList(), temperature = temperature.toFloat(),
+                maxTokens = maxTokens, onResolvedModel = { resolved = it }
             ).collect { partial ->
                 collected = partial
                 _uiState.update { it.copy(streamingRawOutput = partial) }
             }
-            collected
+            CodeGeneration(collected, resolved, ((systemPrompt.length.toLong() + userPrompt.length + collected.length) / 4L).coerceAtLeast(1), true, null, android.os.SystemClock.elapsedRealtime() - started)
         } else {
             val result = container.openRouterClient.chatCompletionWithOptionalTavilyTool(
-                model = model,
-                history = emptyList(),
-                userPrompt = userPrompt,
-                attachedBitmaps = emptyList(),
-                temperature = 0.25,
-                maxTokens = 8192,
-                allowAutonomousTavilyTool = false,
-                canAffordSearchTokens = { false },
-                onToolStatus = {},
-                systemPrompt = systemPrompt
+                model = model, history = emptyList(), userPrompt = userPrompt, attachedBitmaps = emptyList(),
+                temperature = temperature, maxTokens = maxTokens, allowAutonomousTavilyTool = false,
+                canAffordSearchTokens = { false }, onToolStatus = {}, systemPrompt = systemPrompt,
+                onPartial = { partial -> _uiState.update { it.copy(streamingRawOutput = partial) } }
             )
-            result.content
+            CodeGeneration(result.content, result.actualModelId, result.totalTokens.toLong().takeIf { it > 0 }, false,
+                result.estimatedCostUsd.takeIf { result.totalTokens > 0 && it.isFinite() }, android.os.SystemClock.elapsedRealtime() - started)
         }
     }
 
