@@ -132,7 +132,8 @@ fun GenerationParamsDialog(
     maxTokens: Int,
     autonomousSearch: Boolean,
     onApply: (Double, Int, Boolean) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onTitleSettings: () -> Unit = {}
 ) {
     val c = LocalOrbitAesthetic.current.colors
     var temp by remember { mutableFloatStateOf(temperature.toFloat()) }
@@ -164,6 +165,7 @@ fun GenerationParamsDialog(
                     }
                     Switch(checked = autoSearch, onCheckedChange = { autoSearch = it })
                 }
+                TextButton(onClick = onTitleSettings) { Text("Configurar títulos inteligentes") }
             }
         },
         confirmButton = {
@@ -174,5 +176,37 @@ fun GenerationParamsDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancelar", color = c.textSecondary) }
         }
+    )
+}
+
+@Composable
+fun ConversationTitleSettingsDialog(
+    enabled: Boolean,
+    modelId: String,
+    loadModels: suspend () -> List<AiModelDescriptor>,
+    onApply: (Boolean, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var active by remember { mutableStateOf(enabled) }
+    var model by remember { mutableStateOf(modelId) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Títulos inteligentes") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Generar automáticamente", modifier = Modifier.weight(1f))
+                    Switch(checked = active, onCheckedChange = { active = it })
+                }
+                Text("Elige un modelo distinto al del chat. Gemini nativo es el predeterminado; OpenRouter usa tu API Key y puede generar un coste adicional.", style = MaterialTheme.typography.bodySmall)
+                com.example.core.ui.OrbitModelPicker(
+                    selectedId = model, onSelect = { model = it }, loadModels = loadModels,
+                    textOnly = true, enabled = active
+                )
+                Text("Solo se envían fragmentos del primer intercambio al modelo elegido. Si falla, se conserva el título inicial. No se modifican títulos personalizados ni chats temporales.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onApply(active, model) }) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
 }

@@ -66,6 +66,8 @@ data class IntelligenceUiState(
     val activeConversationId: String? = null,
     val temporaryChat: Boolean = false,
     val reasoningText: String = "",
+    val smartTitlesEnabled: Boolean = true,
+    val titleModelId: String = "",
     val selectedModel: AiModelDescriptor = builtInGeminiModels.first(),
     val compareModel: AiModelDescriptor = builtInGeminiModels[1],
     val temperature: Double = 0.7,
@@ -135,7 +137,12 @@ class IntelligenceViewModel(
     private val currentUserId: String?
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(IntelligenceUiState())
+    private val titlePrefs = container.appContext.getSharedPreferences("orbit_title_settings", android.content.Context.MODE_PRIVATE)
+    private val titleSettingsKey = currentUserId ?: "local_guest"
+    private val _uiState = MutableStateFlow(IntelligenceUiState(
+        smartTitlesEnabled = titlePrefs.getBoolean("${titleSettingsKey}_enabled", true),
+        titleModelId = titlePrefs.getString("${titleSettingsKey}_model", "").orEmpty()
+    ))
     val uiState: StateFlow<IntelligenceUiState> = _uiState.asStateFlow()
 
     private var generationJob: Job? = null
@@ -282,6 +289,14 @@ class IntelligenceViewModel(
     suspend fun loadChatModels(): List<AiModelDescriptor> = try {
         builtInGeminiModels + container.openRouterClient.fetchLiveModels()
     } catch (e: CancellationException) { throw e } catch (e: Exception) { catalogModels.value }
+
+    suspend fun loadTitleModels(): List<AiModelDescriptor> = loadChatModels().filter { it.provider == "openrouter" }
+
+    fun saveTitleSettings(enabled: Boolean, modelId: String) {
+        val clean = modelId.trim()
+        titlePrefs.edit().putBoolean("${titleSettingsKey}_enabled", enabled).putString("${titleSettingsKey}_model", clean).apply()
+        _uiState.update { it.copy(smartTitlesEnabled = enabled, titleModelId = clean) }
+    }
 
     fun selectModelId(id: String) {
         viewModelScope.launch {
@@ -790,10 +805,11 @@ class IntelligenceViewModel(
             try {
                 // Ensure conversation exists (Firestore when signed in, DataStore when guest)
                 val defaultTitle = documents.firstOrNull()?.fileName?.take(48) ?: "Sesión ORBIT"
+                val initialTitle = cleanQuery.take(48).ifBlank { defaultTitle }
                 val convId = state.activeConversationId ?: run {
                     val created = if (currentUserId.isNullOrBlank()) {
                         container.intelligenceStore.createConversation(
-                            title = cleanQuery.take(48).ifBlank { defaultTitle },
+                            title = initialTitle,
                             modelId = model.id,
                             modelName = model.name,
                             provider = model.provider,
@@ -802,7 +818,7 @@ class IntelligenceViewModel(
                         )
                     } else {
                         container.firestoreRepo.createConversation(
-                            title = cleanQuery.take(48).ifBlank { defaultTitle },
+                            title = initialTitle,
                             modelId = model.id,
                             modelName = model.name,
                             provider = model.provider,
@@ -863,7 +879,8 @@ class IntelligenceViewModel(
                     temperature = state.temperature,
                     maxTokens = state.maxTokens,
                     autonomousSearchEnabled = state.autonomousSearchEnabled && !state.temporaryChat,
-                    createTitle = state.activeConversationId == null
+                    expectedInitialTitle = initialTitle.takeIf { state.activeConversationId == null && state.smartTitlesEnabled },
+                    titleModelId = state.titleModelId
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -894,7 +911,8 @@ class IntelligenceViewModel(
         temperature: Double,
         maxTokens: Int,
         autonomousSearchEnabled: Boolean,
-        createTitle: Boolean = false
+        expectedInitialTitle: String? = null,
+        titleModelId: String = ""
     ) {
         val temporary = convId == TEMPORARY_CONVERSATION_ID
         try {
@@ -1061,14 +1079,17 @@ class IntelligenceViewModel(
                 )
             }
 
-            if (createTitle && !temporary) {
+            if (expectedInitialTitle != null && !temporary) {
                 viewModelScope.launch {
                     try {
-                        val title = container.geminiAi.generateTextUnary("Create a concise conversation title (maximum 6 words), in the same language as this user message. Output only the title, not quotes or explanation.\\n" + cleanQuery.take(1000))
-                            .lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.trim('"')?.take(80).orEmpty()
-                        val current = conversations.value.firstOrNull { it.id == convId }
-                        if (title.isNotBlank() && (current == null || current.title == cleanQuery.take(48))) renameConversation(convId, title)
-                    } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("IntelligenceVM", "Title generation failed", e) }
+                        val title = ConversationTitleEngine(container.geminiAi, container.openRouterClient)
+                            .generate(cleanQuery, finalReply, titleModelId)
+                        if (title != null && _uiState.value.smartTitlesEnabled) {
+                            if (currentUserId.isNullOrBlank()) container.intelligenceStore.renameConversationIfUnchanged(convId, expectedInitialTitle, title)
+                            else container.firestoreRepo.renameConversationIfUnchanged(convId, expectedInitialTitle, title).getOrThrow()
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { Log.w("IntelligenceVM", "Title generation failed; keeping initial title", e) }
                 }
             }
             if (explicitMode == null && !temporary) {

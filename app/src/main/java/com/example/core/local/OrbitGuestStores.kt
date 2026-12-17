@@ -382,6 +382,17 @@ class IntelligenceLocalStore(context: Context) {
         }
     }
 
+    suspend fun renameConversationIfUnchanged(conversationId: String, expectedTitle: String, newTitle: String) {
+        val clean = newTitle.trim().take(120)
+        if (clean.isBlank()) return
+        appContext.intelligenceDataStore.edit { prefs ->
+            val updated = parseConversations(prefs[keyConversations]).map { c ->
+                if (c.id == conversationId && c.title == expectedTitle) c.copy(title = clean) else c
+            }
+            prefs[keyConversations] = JSONArray(updated.map { convToJson(it) }).toString()
+        }
+    }
+
     suspend fun renameConversation(conversationId: String, newTitle: String) {
         val clean = newTitle.trim().take(120)
         if (clean.isBlank()) return

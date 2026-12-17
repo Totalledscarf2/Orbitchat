@@ -377,6 +377,24 @@ class OrbitFirestoreRepository private constructor(
         }
     }
 
+    suspend fun renameConversationIfUnchanged(conversationId: String, expectedTitle: String, newTitle: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val clean = newTitle.trim().take(120)
+        if (clean.isBlank()) return Result.success(Unit)
+        val docRef = db.collection("users").document(uid).collection("conversations").document(conversationId)
+        return try {
+            db.runTransaction { transaction ->
+                val snapshot = transaction.get(docRef)
+                if (snapshot.exists() && snapshot.getString("title") == expectedTitle) {
+                    transaction.update(docRef, mapOf("title" to clean, "updatedAt" to FieldValue.serverTimestamp()))
+                }
+                Unit
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { Result.failure(e) }
+    }
+
     suspend fun renameConversation(conversationId: String, newTitle: String): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
         val clean = newTitle.trim().take(120)

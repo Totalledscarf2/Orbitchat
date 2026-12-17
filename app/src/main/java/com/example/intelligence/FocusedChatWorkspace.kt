@@ -167,6 +167,7 @@ fun FocusedChatWorkspace(
     onClearError: () -> Unit,
     modifier: Modifier = Modifier,
     onTemporaryChat: () -> Unit = {},
+    onTitleSettings: () -> Unit = {},
     onBranchMessage: (String) -> Unit = {}
 ) {
     val aes = LocalOrbitAesthetic.current
@@ -210,7 +211,8 @@ fun FocusedChatWorkspace(
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = if (uiState.temporaryChat) onNewChat else onTemporaryChat, enabled = !uiState.isGenerating) { Text(if (uiState.temporaryChat) "Salir del chat temporal" else "Chat temporal") }
-            if (uiState.temporaryChat) Text("Sin historial ni memoria", style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterVertically))
+            if (!uiState.temporaryChat) TextButton(onClick = onTitleSettings) { Text("Títulos IA") }
+            else Text("Sin historial ni memoria", style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterVertically))
         }
         var showUsage by remember { mutableStateOf(false) }
         val usage = messages.filter { it.role == "assistant" && it.usageTokens > 0 }.groupBy { it.modelId }

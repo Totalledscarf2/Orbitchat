@@ -124,6 +124,7 @@ fun IntelligenceScreen(
     var activeTab by rememberSaveable { mutableIntStateOf(0) } // 0=Chat, 1=ModelFinder, 2=Compare, 3=History
     var showModelCatalogSheet by remember { mutableStateOf(false) }
     var showParamsSheet by remember { mutableStateOf(false) }
+    var showTitleSettings by remember { mutableStateOf(false) }
     var showFocusedHistoryDialog by remember { mutableStateOf(false) }
     var showSmartMemoryDialog by remember { mutableStateOf(false) }
     var smartMemoryInitialTab by remember { mutableIntStateOf(0) }
@@ -204,6 +205,7 @@ fun IntelligenceScreen(
                 onPickModel = { showModelCatalogSheet = true },
                 onNewChat = { viewModel.startNewConversation() },
                 onTemporaryChat = viewModel::startTemporaryConversation,
+                onTitleSettings = { showTitleSettings = true },
                 onBranchMessage = { id -> viewModel.branchFromMessage(id) { composerText = it } },
                 onOpenHistory = { showFocusedHistoryDialog = true },
                 onOpenAtelier = onOpenAtelier,
@@ -517,7 +519,18 @@ fun IntelligenceScreen(
                 viewModel.updateGenerationParams(temp, maxT, auto)
                 showParamsSheet = false
             },
+            onTitleSettings = { showParamsSheet = false; showTitleSettings = true },
             onDismiss = { showParamsSheet = false }
+        )
+    }
+
+    if (showTitleSettings) {
+        ConversationTitleSettingsDialog(
+            enabled = uiState.smartTitlesEnabled,
+            modelId = uiState.titleModelId,
+            loadModels = viewModel::loadTitleModels,
+            onApply = { enabled, id -> viewModel.saveTitleSettings(enabled, id); showTitleSettings = false },
+            onDismiss = { showTitleSettings = false }
         )
     }
 
