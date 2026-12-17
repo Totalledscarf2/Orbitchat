@@ -49,6 +49,8 @@ data class IntelligenceMessage(
     val role: String = "user",
     val content: String = "",
     val modelId: String = "",
+    val usageTokens: Long = 0L,
+    val usageCostUsd: Double = 0.0,
     val searchMode: String = "none",
     val searchTokensSpent: Long = 0L,
     val sourcesJson: String = "[]",

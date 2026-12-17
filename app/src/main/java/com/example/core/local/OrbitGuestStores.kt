@@ -327,6 +327,8 @@ class IntelligenceLocalStore(context: Context) {
             role = role,
             content = content,
             modelId = responseModelId,
+            usageTokens = tokensDelta,
+            usageCostUsd = costDeltaUsd,
             searchMode = searchMode,
             searchTokensSpent = searchTokensSpent,
             sourcesJson = sourcesJson,
@@ -456,6 +458,8 @@ class IntelligenceLocalStore(context: Context) {
                     role = o.optString("role", "user"),
                     content = o.optString("content"),
                     modelId = o.optString("modelId"),
+                     usageTokens = o.optLong("usageTokens"),
+                     usageCostUsd = o.optDouble("usageCostUsd", 0.0),
                     searchMode = o.optString("searchMode", "none"),
                     searchTokensSpent = o.optLong("searchTokensSpent", 0L),
                     sourcesJson = o.optString("sourcesJson", "[]"),
@@ -487,6 +491,8 @@ class IntelligenceLocalStore(context: Context) {
         put("role", m.role)
         put("content", m.content)
         put("modelId", m.modelId)
+        put("usageTokens", m.usageTokens)
+        put("usageCostUsd", m.usageCostUsd)
         put("searchMode", m.searchMode)
         put("searchTokensSpent", m.searchTokensSpent)
         put("sourcesJson", m.sourcesJson)

@@ -19,12 +19,14 @@ fun OrbitModelPicker(
     onSelect: (String) -> Unit,
     loadModels: suspend () -> List<AiModelDescriptor>,
     textOnly: Boolean = false,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    dialogOnly: Boolean = false,
+    onDismiss: () -> Unit = {}
 ) {
     val prefs = LocalContext.current.applicationContext.getSharedPreferences("orbit_model_picker", Context.MODE_PRIVATE)
     var favorites by remember { mutableStateOf(prefs.getStringSet("favorites", emptySet())?.toSet().orEmpty()) }
     var recent by remember { mutableStateOf(prefs.getString("recent", "").orEmpty().split("\n").filter { it.isNotBlank() }) }
-    var open by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf(dialogOnly) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("Todos") }
     var models by remember { mutableStateOf(emptyList<AiModelDescriptor>()) }
@@ -41,10 +43,10 @@ fun OrbitModelPicker(
             finally { loading = false }
         }
     }
-    OutlinedButton(onClick = { query = ""; open = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+    if (!dialogOnly) OutlinedButton(onClick = { query = ""; open = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
         Text((models.firstOrNull { it.id == selectedId }?.name ?: selectedId.ifBlank { "Gemini nativo" }) + " ▾")
     }
-    if (open) Dialog(onDismissRequest = { open = false }) {
+    if (open) Dialog(onDismissRequest = { open = false; onDismiss() }) {
         Surface(shape = RoundedCornerShape(20.dp)) {
             Column(Modifier.padding(16.dp)) {
                 Text("Seleccionar modelo", style = MaterialTheme.typography.titleLarge)

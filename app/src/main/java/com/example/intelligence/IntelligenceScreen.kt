@@ -203,6 +203,8 @@ fun IntelligenceScreen(
                 onRetryLastFailed = { viewModel.retryLastFailedMessage() },
                 onPickModel = { showModelCatalogSheet = true },
                 onNewChat = { viewModel.startNewConversation() },
+                onTemporaryChat = viewModel::startTemporaryConversation,
+                onBranchMessage = { id -> viewModel.branchFromMessage(id) { composerText = it } },
                 onOpenHistory = { showFocusedHistoryDialog = true },
                 onOpenAtelier = onOpenAtelier,
                 onOpenMemoryAndPrompt = {
@@ -495,16 +497,13 @@ fun IntelligenceScreen(
     }
 
     if (showModelCatalogSheet) {
-        ModelCatalogDialog(
-            models = models,
-            selectedModel = uiState.selectedModel,
-            isRefreshing = uiState.isRefreshingCatalog,
-            statusMessage = uiState.catalogMessage,
-            onRefresh = { viewModel.refreshOpenRouterCatalog(silent = false) },
-            onSelect = {
-                viewModel.selectModel(it)
-                showModelCatalogSheet = false
-            },
+        com.example.core.ui.OrbitModelPicker(
+            selectedId = uiState.selectedModel.id,
+            onSelect = { id -> viewModel.selectModelId(id.ifBlank { builtInGeminiModels.first().id }); showModelCatalogSheet = false },
+            loadModels = viewModel::loadChatModels,
+            textOnly = true,
+            enabled = !uiState.isGenerating,
+            dialogOnly = true,
             onDismiss = { showModelCatalogSheet = false }
         )
     }

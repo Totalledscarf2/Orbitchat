@@ -165,7 +165,9 @@ fun FocusedChatWorkspace(
     onOpenCodeMode: () -> Unit,
     onOpenLabMode: () -> Unit,
     onClearError: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onTemporaryChat: () -> Unit = {},
+    onBranchMessage: (String) -> Unit = {}
 ) {
     val aes = LocalOrbitAesthetic.current
     val g = LocalOrbitProfile.current.global
@@ -205,6 +207,17 @@ fun FocusedChatWorkspace(
             onOpenCodeMode = onOpenCodeMode,
             onOpenLabMode = onOpenLabMode
         )
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = if (uiState.temporaryChat) onNewChat else onTemporaryChat, enabled = !uiState.isGenerating) { Text(if (uiState.temporaryChat) "Salir del chat temporal" else "Chat temporal") }
+            if (uiState.temporaryChat) Text("Sin historial ni memoria", style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterVertically))
+        }
+        var showUsage by remember { mutableStateOf(false) }
+        val usage = messages.filter { it.role == "assistant" && it.usageTokens > 0 }.groupBy { it.modelId }
+        if (usage.isNotEmpty()) {
+            TextButton(onClick = { showUsage = !showUsage }) { Text(if (showUsage) "Ocultar consumo" else "Consumo por modelo") }
+            if (showUsage) usage.forEach { (id, turns) -> Text("$id · ${turns.sumOf { it.usageTokens }} tokens · USD ${"%.5f".format(turns.sumOf { it.usageCostUsd })}", style = MaterialTheme.typography.labelSmall) }
+        }
 
         SmartMemoryEventBanner(
             event = uiState.lastMemoryEvent,
@@ -272,18 +285,25 @@ fun FocusedChatWorkspace(
                     accent = accent,
                     showRegenerate = isLastAssistant,
                     onRegenerate = onRegenerateLast,
-                    onEditPrompt = { onComposerChange(msg.content) }
+                    onEditPrompt = { onBranchMessage(msg.id) }
                 )
             }
 
             if (uiState.isGenerating) {
                 item(key = "streaming_bubble") {
+                    Column {
+                    if (uiState.reasoningText.isNotBlank()) {
+                        var showReasoning by remember { mutableStateOf(false) }
+                        TextButton(onClick = { showReasoning = !showReasoning }) { Text(if (showReasoning) "Ocultar razonamiento" else "Ver razonamiento del modelo") }
+                        if (showReasoning) Text(uiState.reasoningText, style = MaterialTheme.typography.bodySmall)
+                    }
                     AestheticStreamingBubble(
                         streamingText = uiState.streamingText,
                         statusText = uiState.pipelineStatus ?: "Pensando...",
                         modelName = uiState.selectedModel.name,
                         accent = accent
                     )
+                    }
                 }
             }
         }

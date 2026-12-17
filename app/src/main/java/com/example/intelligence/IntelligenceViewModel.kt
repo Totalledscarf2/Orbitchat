@@ -60,8 +60,12 @@ data class ModelComparisonResult(
     val rightMeta: String
 )
 
+private const val TEMPORARY_CONVERSATION_ID = "orbit_temporary"
+
 data class IntelligenceUiState(
     val activeConversationId: String? = null,
+    val temporaryChat: Boolean = false,
+    val reasoningText: String = "",
     val selectedModel: AiModelDescriptor = builtInGeminiModels.first(),
     val compareModel: AiModelDescriptor = builtInGeminiModels[1],
     val temperature: Double = 0.7,
@@ -135,6 +139,7 @@ class IntelligenceViewModel(
     val uiState: StateFlow<IntelligenceUiState> = _uiState.asStateFlow()
 
     private var generationJob: Job? = null
+    private val temporaryMessages = MutableStateFlow<List<IntelligenceMessage>>(emptyList())
 
     val isSignedIn: Boolean get() = !currentUserId.isNullOrBlank()
 
@@ -205,7 +210,9 @@ class IntelligenceViewModel(
     val activeMessages: StateFlow<List<IntelligenceMessage>> = _uiState
         .map { it.activeConversationId }
         .flatMapLatest { convId ->
-            if (convId.isNullOrBlank()) {
+            if (convId == TEMPORARY_CONVERSATION_ID) {
+                temporaryMessages
+            } else if (convId.isNullOrBlank()) {
                 flowOf(emptyList())
             } else if (currentUserId.isNullOrBlank()) {
                 container.intelligenceStore.allMessagesFlow
@@ -234,7 +241,7 @@ class IntelligenceViewModel(
             try {
                 val models = container.openRouterClient.fetchLiveModels()
                 val now = System.currentTimeMillis()
-                val entities = models.take(180).map { m ->
+                val entities = models.distinctBy { it.id }.map { m ->
                     CachedAiModelEntity(
                         id = m.id,
                         name = m.name,
@@ -272,9 +279,23 @@ class IntelligenceViewModel(
         }
     }
 
+    suspend fun loadChatModels() = builtInGeminiModels + container.openRouterClient.fetchLiveModels()
+
+    fun selectModelId(id: String) {
+        viewModelScope.launch {
+            try {
+                val model = catalogModels.value.firstOrNull { it.id == id } ?: container.openRouterClient.resolveTextModel(id)
+                selectModel(model)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { _uiState.update { it.copy(errorMessage = e.localizedMessage) } }
+        }
+    }
+
     fun selectModel(model: AiModelDescriptor) {
+        if (_uiState.value.isGenerating) return
         _uiState.update { it.copy(selectedModel = model, errorMessage = null) }
         val convId = _uiState.value.activeConversationId
+        if (_uiState.value.temporaryChat) return
         viewModelScope.launch {
             if (currentUserId.isNullOrBlank()) {
                 if (!convId.isNullOrBlank()) {
@@ -353,11 +374,15 @@ class IntelligenceViewModel(
     }
 
     fun selectConversation(conversation: IntelligenceConversation) {
+        if (_uiState.value.isGenerating) return
+        temporaryMessages.value = emptyList()
         val matchedModel = catalogModels.value.firstOrNull { it.id == conversation.modelId }
             ?: _uiState.value.selectedModel
         _uiState.update {
             it.copy(
                 activeConversationId = conversation.id,
+                temporaryChat = false,
+                reasoningText = "",
                 selectedModel = matchedModel,
                 temperature = conversation.temperature,
                 maxTokens = conversation.maxTokens.toInt(),
@@ -366,10 +391,21 @@ class IntelligenceViewModel(
         }
     }
 
+    fun startTemporaryConversation() {
+        if (_uiState.value.isGenerating) return
+        temporaryMessages.value = emptyList()
+        _uiState.update { it.copy(activeConversationId = TEMPORARY_CONVERSATION_ID, temporaryChat = true, reasoningText = "", streamingText = "", errorMessage = null, lastFailedPrompt = null, lastMemoryEvent = null, attachedImages = emptyList(), attachedDocuments = emptyList()) }
+    }
+
     fun startNewConversation() {
+        if (_uiState.value.isGenerating) return
+        temporaryMessages.value = emptyList()
         _uiState.update {
             it.copy(
                 activeConversationId = null,
+                temporaryChat = false,
+                reasoningText = "",
+                lastFailedPrompt = null,
                 streamingText = "",
                 pipelineStatus = null,
                 errorMessage = null
@@ -425,6 +461,10 @@ class IntelligenceViewModel(
                 streamingText = "",
                 pipelineStatus = null
             )
+        }
+        if (state.temporaryChat) {
+            if (partial.isNotBlank()) addTemporaryMessage("assistant", partial + "\n\n_(Generación detenida)_", model.id)
+            return
         }
         if (partial.isNotBlank() && !convId.isNullOrBlank()) {
             val stoppedContent = "$partial\n\n_(Generación detenida)_"
@@ -506,13 +546,16 @@ class IntelligenceViewModel(
                 it.copy(
                     isGenerating = true,
                     streamingText = "",
+                    reasoningText = "",
                     errorMessage = null,
                     lastFailedPrompt = null,
                     pipelineStatus = "Regenerando respuesta con ${model.name}..."
                 )
             }
             if (lastAssistantToReplace != null) {
-                if (currentUserId.isNullOrBlank()) {
+                if (state.temporaryChat) {
+                    temporaryMessages.update { list -> list.filterNot { it.id == lastAssistantToReplace.id } }
+                } else if (currentUserId.isNullOrBlank()) {
                     container.intelligenceStore.deleteMessage(convId, lastAssistantToReplace.id)
                 } else {
                     container.firestoreRepo.deleteMessage(convId, lastAssistantToReplace.id)
@@ -529,7 +572,7 @@ class IntelligenceViewModel(
                 historyPairs = historyWithoutTail,
                 temperature = state.temperature,
                 maxTokens = state.maxTokens,
-                autonomousSearchEnabled = state.autonomousSearchEnabled
+                autonomousSearchEnabled = state.autonomousSearchEnabled && !state.temporaryChat
             )
         }
     }
@@ -694,6 +737,10 @@ class IntelligenceViewModel(
         }
 
         val (explicitMode, cleanQuery) = detectCommandPreview(effectivePrompt)
+        if (state.temporaryChat && explicitMode != null) {
+            _uiState.update { it.copy(errorMessage = "La búsqueda web con registro de cuenta no está disponible en chat temporal.") }
+            return
+        }
         if (explicitMode != null && cleanQuery.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Escribe una consulta después de ${explicitMode.command}.") }
             return
@@ -733,6 +780,7 @@ class IntelligenceViewModel(
                 it.copy(
                     isGenerating = true,
                     streamingText = "",
+                    reasoningText = "",
                     errorMessage = null,
                     lastFailedPrompt = null,
                     attachedImages = emptyList(),
@@ -768,8 +816,12 @@ class IntelligenceViewModel(
                     created
                 }
 
+                // Capture history before persisting the new user turn, to avoid duplicate prompts.
+                val historyPairs = (if (state.temporaryChat) temporaryMessages.value else activeMessages.value).takeLast(12).map { it.role to it.content }
                 // Persist user message immediately
-                if (currentUserId.isNullOrBlank()) {
+                if (state.temporaryChat) {
+                    addTemporaryMessage("user", displayMessage, model.id)
+                } else if (currentUserId.isNullOrBlank()) {
                     container.intelligenceStore.appendMessage(
                         conversationId = convId,
                         role = "user",
@@ -801,7 +853,6 @@ class IntelligenceViewModel(
                     ).getOrThrow()
                 }
 
-                val historyPairs = activeMessages.value.takeLast(12).map { it.role to it.content }
                 executeAssistantTurn(
                     convId = convId,
                     trimmedUserPrompt = effectivePrompt,
@@ -813,7 +864,8 @@ class IntelligenceViewModel(
                     historyPairs = historyPairs,
                     temperature = state.temperature,
                     maxTokens = state.maxTokens,
-                    autonomousSearchEnabled = state.autonomousSearchEnabled
+                    autonomousSearchEnabled = state.autonomousSearchEnabled && !state.temporaryChat,
+                    createTitle = state.activeConversationId == null
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -843,8 +895,10 @@ class IntelligenceViewModel(
         historyPairs: List<Pair<String, String>>,
         temperature: Double,
         maxTokens: Int,
-        autonomousSearchEnabled: Boolean
+        autonomousSearchEnabled: Boolean,
+        createTitle: Boolean = false
     ) {
+        val temporary = convId == TEMPORARY_CONVERSATION_ID
         try {
             // Execute explicit Tavily search if requested
             var tavilyExec: TavilyExecutionResult? = null
@@ -899,7 +953,7 @@ class IntelligenceViewModel(
             var costDelta = 0.0
 
             val memConfig = container.memoryStore.getCurrentConfig()
-            val storedMemories = container.memoryStore.getCurrentMemories()
+            val storedMemories = if (temporary) emptyList() else container.memoryStore.getCurrentMemories()
             val baseSystemPrompt = "Eres ORBIT Intelligence. Responde en el idioma del usuario con precisión editorial y técnica. " +
                 "Si recibes fuentes de Tavily, cítalas con [1], [2], etc. Nunca inventes fuentes."
             val composedSystemPrompt = SmartMemoryEngine.composeSystemPrompt(
@@ -939,7 +993,8 @@ class IntelligenceViewModel(
                     canAffordSearchTokens = { needed -> remaining >= needed },
                     onToolStatus = { status -> _uiState.update { it.copy(pipelineStatus = status) } },
                     systemPrompt = composedSystemPrompt,
-                    onPartial = { partial -> _uiState.update { it.copy(streamingText = partial) } }
+                    onPartial = { partial -> _uiState.update { it.copy(streamingText = partial) } },
+                    onReasoning = { reasoning -> _uiState.update { it.copy(reasoningText = reasoning) } }
                 )
                 actualModelId = result.actualModelId ?: model.id
                 finalReply = result.content
@@ -963,7 +1018,9 @@ class IntelligenceViewModel(
             val sourcesJson = encodeSourcesJson(tavilyExec?.sources.orEmpty())
             val finalMode = tavilyExec?.mode?.firestoreMode ?: "none"
 
-            if (currentUserId.isNullOrBlank()) {
+            if (temporary) {
+                addTemporaryMessage("assistant", finalReply, actualModelId, tokensDelta, costDelta)
+            } else if (currentUserId.isNullOrBlank()) {
                 container.intelligenceStore.appendMessage(
                     conversationId = convId,
                     role = "assistant",
@@ -1006,7 +1063,17 @@ class IntelligenceViewModel(
                 )
             }
 
-            if (explicitMode == null) {
+            if (createTitle && !temporary) {
+                viewModelScope.launch {
+                    try {
+                        val title = container.geminiAi.generateTextUnary("Create a concise conversation title (maximum 6 words), in the same language as this user message. Output only the title, not quotes or explanation.\\n" + cleanQuery.take(1000))
+                            .lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.trim('"')?.take(80).orEmpty()
+                        val current = conversations.value.firstOrNull { it.id == convId }
+                        if (title.isNotBlank() && (current == null || current.title == cleanQuery.take(48))) renameConversation(convId, title)
+                    } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("IntelligenceVM", "Title generation failed", e) }
+                }
+            }
+            if (explicitMode == null && !temporary) {
                 viewModelScope.launch {
                     val event = SmartMemoryEngine.analyzeAndPersistTurn(
                         geminiAi = container.geminiAi,
@@ -1035,6 +1102,40 @@ class IntelligenceViewModel(
                     errorMessage = e.localizedMessage ?: "Error al procesar la solicitud."
                 )
             }
+        }
+    }
+
+    private fun addTemporaryMessage(role: String, content: String, modelId: String, tokens: Long = 0, cost: Double = 0.0) {
+        temporaryMessages.update { it + IntelligenceMessage(id = java.util.UUID.randomUUID().toString(), role = role, content = content, modelId = modelId, usageTokens = tokens, usageCostUsd = cost) }
+    }
+
+    fun branchFromMessage(messageId: String, onReady: (String) -> Unit) {
+        val state = _uiState.value
+        if (state.isGenerating) return
+        val messages = activeMessages.value
+        val index = messages.indexOfFirst { it.id == messageId && it.role == "user" }
+        if (index < 0) return
+        if (state.temporaryChat) {
+            temporaryMessages.value = messages.take(index)
+            onReady(messages[index].content)
+            return
+        }
+        val model = state.selectedModel
+        viewModelScope.launch {
+            _uiState.update { it.copy(isGenerating = true, pipelineStatus = "Creando ramificación...") }
+            try {
+                val title = "↳ " + (conversations.value.firstOrNull { it.id == state.activeConversationId }?.title ?: "Conversación")
+                val id = if (currentUserId.isNullOrBlank()) container.intelligenceStore.createConversation(title, model.id, model.name, model.provider, state.temperature, state.maxTokens.toLong())
+                    else container.firestoreRepo.createConversation(title, model.id, model.name, model.provider, state.temperature, state.maxTokens.toLong()).getOrThrow()
+                for (msg in messages.take(index)) {
+                    if (currentUserId.isNullOrBlank()) container.intelligenceStore.appendMessage(id, msg.role, msg.content, model.id, model.name, model.provider, msg.searchMode, 0L, msg.sourcesJson, false, 0L, 0.0, responseModelId = msg.modelId)
+                    else container.firestoreRepo.appendMessageAndUpdateConversation(id, msg.role, msg.content, model.id, model.name, model.provider, msg.searchMode, 0L, msg.sourcesJson, false, 0L, 0.0, responseModelId = msg.modelId).getOrThrow()
+                }
+                _uiState.update { it.copy(activeConversationId = id, reasoningText = "", errorMessage = null) }
+                onReady(messages[index].content)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "No se pudo crear la ramificación.") } }
+            finally { _uiState.update { it.copy(isGenerating = false, pipelineStatus = null) } }
         }
     }
 

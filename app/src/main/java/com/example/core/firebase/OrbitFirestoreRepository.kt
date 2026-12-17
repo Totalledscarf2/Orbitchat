@@ -311,6 +311,8 @@ class OrbitFirestoreRepository private constructor(
                         "role" to role,
                         "content" to content.take(50000).ifBlank { "(vacío)" },
                         "modelId" to responseModelId.take(120),
+                        "usageTokens" to tokensDelta.coerceAtLeast(0L),
+                        "usageCostUsd" to costDeltaUsd.coerceAtLeast(0.0),
                         "searchMode" to searchMode,
                         "searchTokensSpent" to searchTokensSpent.coerceIn(0L, 12L),
                         "sourcesJson" to sourcesJson.take(20000),
