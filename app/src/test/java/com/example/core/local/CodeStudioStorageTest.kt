@@ -47,7 +47,14 @@ class CodeStudioStorageTest {
         assertEquals(old, store.records(null).single { it.app.id == old.id }.app)
         assertEquals(raw, java.io.File(context.filesDir, "code_studio_v1/legacy_backup.json").readText())
         assertEquals(old, store.records(null).single { it.app.id == old.id }.app)
-        val app = project()
+        val original = project()
+        val app = original.copy(
+            files = mapOf("css/main.css" to "body {color: blue}", "app.js" to ""),
+            versions = original.versions.map { it.copy(files = mapOf("app.js" to "console.log(${it.versionNumber})")) },
+            agentHistory = listOf(CodeAgentTurn("user", "Project-only context", 1), CodeAgentTurn("assistant", "Plan", 2)),
+            agentInstructions = "Keep the palette",
+            pendingProposal = "{\"proposal\":\"persisted\"}"
+        )
         val owner = UUID.randomUUID().toString()
         val other = UUID.randomUUID().toString()
         store.upsertApp(app, owner)

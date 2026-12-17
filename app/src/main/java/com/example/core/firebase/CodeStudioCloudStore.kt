@@ -2,6 +2,7 @@ package com.example.core.firebase
 
 import com.example.core.local.OrbitCodeApp
 import com.example.core.local.OrbitCodeAppVersion
+import com.example.core.local.CodeProjectFiles
 import com.example.core.local.codeStudioHash
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.Source
@@ -39,12 +40,23 @@ internal class CodeStudioCloudStore(private val project: DocumentReference) {
     suspend fun upload(app: OrbitCodeApp): Pair<String, Int> {
         val current = put(app.htmlCode)
         val revisions = JSONArray()
-        for (version in app.versions) revisions.put(put(version.toJson().toString()).json())
-        val manifest = app.toJson().apply {
+        for (version in app.versions) {
+            val vRefs = uploadFiles(version.files)
+            val json = version.copy(files = emptyMap()).toJson()
+            if (vRefs.length() > 0) json.put("fileRefs", vRefs)
+            revisions.put(put(json.toString()).json())
+        }
+        val fileRefs = uploadFiles(app.files)
+        val historyRef = if (app.agentHistory.isNotEmpty()) put(JSONArray(app.agentHistory.map { it.toJson() }).toString()) else null
+        val proposalRef = app.pendingProposal?.let { put(it) }
+        val manifest = app.copy(files = emptyMap(), versions = emptyList(), agentHistory = emptyList(), pendingProposal = null).toJson().apply {
             remove("htmlCode")
             remove("versions")
             put("current", current.json())
             put("revisionRefs", revisions)
+            if (fileRefs.length() > 0) put("fileRefs", fileRefs)
+            historyRef?.let { put("historyRef", it.json()) }
+            proposalRef?.let { put("proposalRef", it.json()) }
         }
         val ref = put(manifest.toString())
         return ref.hash to ref.count
@@ -57,13 +69,38 @@ internal class CodeStudioCloudStore(private val project: DocumentReference) {
         val versions = JSONArray()
         for (i in 0 until refs.length()) {
             val versionJson = JSONObject(get(BlobRef.parse(refs.getJSONObject(i))))
+            downloadFiles(versionJson)
             checkNotNull(OrbitCodeAppVersion.fromJson(versionJson)) { "Revisión remota ilegible." }
             versions.put(versionJson)
         }
+        downloadFiles(manifest)
+        manifest.optJSONObject("historyRef")?.let { manifest.put("agentHistory", JSONArray(get(BlobRef.parse(it)))) }
+        manifest.optJSONObject("proposalRef")?.let { manifest.put("pendingProposal", get(BlobRef.parse(it))) }
         manifest.put("htmlCode", current).put("versions", versions)
         return checkNotNull(OrbitCodeApp.fromJson(manifest)) { "Proyecto remoto ilegible." }.also {
             check(it.id == project.id && it.versions.size == refs.length()) { "Manifiesto remoto inconsistente." }
         }
+    }
+
+    private suspend fun uploadFiles(files: Map<String, String>): JSONObject {
+        val refs = JSONObject()
+        for ((path, content) in files.toSortedMap()) {
+            CodeProjectFiles.validatePath(path)
+            refs.put(path, put(content).json())
+        }
+        return refs
+    }
+
+    private suspend fun downloadFiles(manifest: JSONObject) {
+        val refs = manifest.optJSONObject("fileRefs") ?: return
+        require(refs.length() < CodeProjectFiles.MAX_FILES)
+        val files = JSONObject()
+        for (path in refs.keys()) {
+            CodeProjectFiles.validatePath(path)
+            require(path != CodeProjectFiles.ENTRY)
+            files.put(path, get(BlobRef.parse(refs.getJSONObject(path))))
+        }
+        manifest.put("files", files)
     }
 
     private suspend fun put(text: String): BlobRef {

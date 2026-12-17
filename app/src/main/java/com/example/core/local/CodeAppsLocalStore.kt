@@ -32,7 +32,8 @@ data class OrbitCodeAppVersion(
     val usageTokens: Long? = null,
     val tokensEstimated: Boolean = false,
     val estimatedCostUsd: Double? = null,
-    val elapsedMillis: Long? = null
+    val elapsedMillis: Long? = null,
+    val files: Map<String, String> = emptyMap()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("versionNumber", versionNumber)
@@ -46,6 +47,7 @@ data class OrbitCodeAppVersion(
         put("tokensEstimated", tokensEstimated)
         put("estimatedCostUsd", estimatedCostUsd)
         put("elapsedMillis", elapsedMillis)
+        if (files.isNotEmpty()) put("files", CodeProjectFiles.asJson(files))
     }
 
     companion object {
@@ -64,9 +66,17 @@ data class OrbitCodeAppVersion(
                 usageTokens = if (o.has("usageTokens") && !o.isNull("usageTokens")) o.optLong("usageTokens") else null,
                 tokensEstimated = o.optBoolean("tokensEstimated"),
                 estimatedCostUsd = if (o.has("estimatedCostUsd") && !o.isNull("estimatedCostUsd")) o.optDouble("estimatedCostUsd").takeIf { it.isFinite() } else null,
-                elapsedMillis = if (o.has("elapsedMillis") && !o.isNull("elapsedMillis")) o.optLong("elapsedMillis") else null
+                elapsedMillis = if (o.has("elapsedMillis") && !o.isNull("elapsedMillis")) o.optLong("elapsedMillis") else null,
+                files = CodeProjectFiles.fromJson(o.optJSONObject("files"))
             )
         }
+    }
+}
+
+data class CodeAgentTurn(val role: String, val text: String, val timestamp: Long = System.currentTimeMillis()) {
+    fun toJson() = JSONObject().put("role", role).put("text", text).put("timestamp", timestamp)
+    companion object {
+        fun fromJson(o: JSONObject) = CodeAgentTurn(o.getString("role"), o.getString("text"), o.getLong("timestamp"))
     }
 }
 
@@ -80,7 +90,11 @@ data class OrbitCodeApp(
     val aestheticName: String,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis(),
-    val versions: List<OrbitCodeAppVersion> = emptyList()
+    val versions: List<OrbitCodeAppVersion> = emptyList(),
+    val files: Map<String, String> = emptyMap(),
+    val agentHistory: List<CodeAgentTurn> = emptyList(),
+    val agentInstructions: String = "",
+    val pendingProposal: String? = null
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -93,6 +107,10 @@ data class OrbitCodeApp(
         put("createdAtMillis", createdAtMillis)
         put("updatedAtMillis", updatedAtMillis)
         put("versions", JSONArray(versions.map { it.toJson() }))
+        if (files.isNotEmpty()) put("files", CodeProjectFiles.asJson(files))
+        if (agentHistory.isNotEmpty()) put("agentHistory", JSONArray(agentHistory.map { it.toJson() }))
+        if (agentInstructions.isNotEmpty()) put("agentInstructions", agentInstructions)
+        if (pendingProposal != null) put("pendingProposal", pendingProposal)
     }
 
     companion object {
@@ -117,7 +135,13 @@ data class OrbitCodeApp(
                 aestheticName = o.optString("aestheticName", "ORBIT"),
                 createdAtMillis = o.optLong("createdAtMillis", System.currentTimeMillis()),
                 updatedAtMillis = o.optLong("updatedAtMillis", System.currentTimeMillis()),
-                versions = parsedVersions
+                versions = parsedVersions,
+                files = CodeProjectFiles.fromJson(o.optJSONObject("files")),
+                agentHistory = o.optJSONArray("agentHistory")?.let { a ->
+                    (0 until a.length()).map { CodeAgentTurn.fromJson(a.getJSONObject(it)) }
+                }.orEmpty(),
+                agentInstructions = o.optString("agentInstructions", ""),
+                pendingProposal = o.optString("pendingProposal").takeIf { it.isNotEmpty() }
             )
         }
     }
@@ -250,10 +274,21 @@ class CodeAppsLocalStore(context: Context) {
     }
 
     private suspend fun writeRecord(scope: String, app: OrbitCodeApp, token: String?, pending: Boolean, deleted: Boolean) {
+        require(app.htmlCode.isNotBlank()) { "Código vacío." }
         val htmlHash = putBlob(scope, app.htmlCode)
-        val metadata = app.toJson().apply { remove("htmlCode"); remove("versions") }
+        // Store supplementary files and large conversation/proposal bodies outside Room rows.
+        val metadata = app.copy(files = emptyMap(), versions = emptyList(), agentHistory = emptyList(), pendingProposal = null)
+            .toJson().apply {
+                remove("htmlCode"); remove("versions")
+                if (app.files.isNotEmpty()) put("fileHashes", fileHashes(scope, app.files))
+                if (app.agentHistory.isNotEmpty()) put("historyHash", putBlob(scope, JSONArray(app.agentHistory.map { it.toJson() }).toString()))
+                app.pendingProposal?.let { put("proposalHash", putBlob(scope, it)) }
+            }
         val revisions = app.versions.mapIndexed { index, v ->
-            CodeRevisionRow(scope, app.id, index, v.copy(htmlCode = "").toJson().apply { remove("htmlCode") }.toString(), putBlob(scope, v.htmlCode))
+            CodeRevisionRow(scope, app.id, index, v.copy(htmlCode = "", files = emptyMap()).toJson().apply {
+                remove("htmlCode")
+                if (v.files.isNotEmpty()) put("fileHashes", fileHashes(scope, v.files))
+            }.toString(), putBlob(scope, v.htmlCode))
         }
         dao.putProject(CodeProjectRow(scope, app.id, metadata.toString(), htmlHash, app.updatedAtMillis, token, pending, deleted))
         dao.clearRevisions(scope, app.id)
@@ -262,16 +297,36 @@ class CodeAppsLocalStore(context: Context) {
 
     private suspend fun readRecord(row: CodeProjectRow): CodeLocalRecord {
         val meta = JSONObject(row.metadataJson).put("htmlCode", readBlob(row.owner, row.htmlHash))
+        restoreFileHashes(row.owner, meta)
+        meta.optString("historyHash").takeIf { it.isNotEmpty() }?.let { meta.put("agentHistory", JSONArray(readBlob(row.owner, it))) }
+        meta.optString("proposalHash").takeIf { it.isNotEmpty() }?.let { meta.put("pendingProposal", readBlob(row.owner, it)) }
         val revisions = dao.revisions(row.owner, row.id).map { v ->
-            JSONObject(v.metadataJson).put("htmlCode", readBlob(row.owner, v.htmlHash))
+            JSONObject(v.metadataJson).put("htmlCode", readBlob(row.owner, v.htmlHash)).also { restoreFileHashes(row.owner, it) }
         }
         meta.put("versions", JSONArray(revisions))
         val app = checkNotNull(OrbitCodeApp.fromJson(meta)) { "Proyecto local ilegible: ${row.id}" }
         return CodeLocalRecord(app, row.baseToken, row.pending, row.deleted)
     }
 
+    private fun fileHashes(scope: String, files: Map<String, String>): JSONObject = JSONObject().apply {
+        files.toSortedMap().forEach { (path, content) ->
+            CodeProjectFiles.validatePath(path)
+            require(path != CodeProjectFiles.ENTRY)
+            put(path, putBlob(scope, content))
+        }
+    }
+
+    private fun restoreFileHashes(scope: String, meta: JSONObject) {
+        val hashes = meta.optJSONObject("fileHashes") ?: return
+        val files = JSONObject()
+        hashes.keys().forEach { path ->
+            CodeProjectFiles.validatePath(path)
+            files.put(path, readBlob(scope, hashes.getString(path)))
+        }
+        meta.put("files", files)
+    }
+
     private fun putBlob(scope: String, html: String): String {
-        require(html.isNotBlank()) { "Código vacío." }
         val bytes = html.toByteArray(Charsets.UTF_8)
         val hash = codeStudioHash(bytes)
         val file = File(blobs(scope), hash)
