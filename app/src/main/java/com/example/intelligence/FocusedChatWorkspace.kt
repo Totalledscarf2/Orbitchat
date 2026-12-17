@@ -1701,7 +1701,15 @@ fun FocusedChatHistoryDialog(
                                             tint = c.textSecondary
                                         )
                                     }
-                                    TextButton(onClick = { onDuplicate(conv) }) { Text("Duplicar", style = MaterialTheme.typography.labelSmall) }
+                                    Box {
+                                        var showActions by remember(conv.id) { mutableStateOf(false) }
+                                        IconButton(onClick = { showActions = true }) {
+                                            Text("⋮", style = MaterialTheme.typography.titleLarge, color = c.textSecondary)
+                                        }
+                                        androidx.compose.material3.DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                                            androidx.compose.material3.DropdownMenuItem(text = { Text("Duplicar conversación") }, onClick = { showActions = false; onDuplicate(conv) })
+                                        }
+                                    }
                                     IconButton(
                                         onClick = { deletingConv = conv },
                                         modifier = Modifier.minimumInteractiveComponentSize()

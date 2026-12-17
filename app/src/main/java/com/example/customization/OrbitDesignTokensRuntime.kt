@@ -112,6 +112,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -349,7 +351,7 @@ fun OrbitPillarScope(
     }
 }
 
-fun angledLinearBrush(spec: GradientSpec, width: Float, height: Float, fallbackA: Color, fallbackB: Color): Brush {
+fun angledLinearBrush(spec: GradientSpec, width: Float, height: Float, fallbackA: Color, fallbackB: Color, startColor: Color = spec.startColor, endColor: Color = spec.endColor): Brush {
     if (!spec.enabled) return Brush.verticalGradient(listOf(fallbackA, fallbackA))
     val rad = Math.toRadians(spec.angleDegrees.toDouble())
     val dx = cos(rad).toFloat()
@@ -358,7 +360,7 @@ fun angledLinearBrush(spec: GradientSpec, width: Float, height: Float, fallbackA
     val cy = height / 2f
     val r = (width + height) * 0.45f
     return Brush.linearGradient(
-        colors = listOf(spec.startColor, spec.endColor),
+        colors = listOf(startColor, endColor),
         start = Offset(cx - dx * r, cy - dy * r),
         end = Offset(cx + dx * r, cy + dy * r)
     )
@@ -382,7 +384,12 @@ fun OrbitDynamicBackground(
         ),
         label = "bg_drift"
     )
-    val d = if (g.enableDecorAnimations) drift else 0.5f
+    val duration = if (g.enableDecorAnimations) (260 / g.animationSpeedMultiplier.coerceIn(0.4f, 2f)).toInt().coerceIn(100, 650) else 0
+    val background by animateColorAsState(c.background, tween(duration), label = "background")
+    val backgroundSecondary by animateColorAsState(c.backgroundSecondary, tween(duration), label = "backgroundSecondary")
+    val gradientStart by animateColorAsState(g.backgroundGradient.startColor, tween(duration), label = "gradientStart")
+    val gradientEnd by animateColorAsState(g.backgroundGradient.endColor, tween(duration), label = "gradientEnd")
+    val wallpaperModifier = if (android.os.Build.VERSION.SDK_INT >= 31 && g.wallpaperBlurDp > 0f) Modifier.blur(g.wallpaperBlurDp.dp) else Modifier
 
     Box(modifier = modifier) {
         // 1. Base Gradient / Color Canvas
@@ -390,7 +397,7 @@ fun OrbitDynamicBackground(
             val w = size.width
             val h = size.height
             drawRect(
-                brush = angledLinearBrush(g.backgroundGradient, w, h, c.background, c.backgroundSecondary)
+                brush = angledLinearBrush(g.backgroundGradient, w, h, background, backgroundSecondary, gradientStart, gradientEnd)
             )
         }
 
@@ -401,7 +408,7 @@ fun OrbitDynamicBackground(
                     model = Uri.parse(g.wallpaperCustomUri),
                     contentDescription = "Fondo personalizado",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize().alpha(g.wallpaperOpacity)
+                    modifier = Modifier.matchParentSize().then(wallpaperModifier).alpha(g.wallpaperOpacity)
                 )
             } else if (g.wallpaperImageResKey.isNotBlank()) {
                 val resId = com.example.atelier.resolveAestheticDrawableRes(g.wallpaperImageResKey)
@@ -410,7 +417,7 @@ fun OrbitDynamicBackground(
                         painter = painterResource(resId),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.matchParentSize().alpha(g.wallpaperOpacity)
+                        modifier = Modifier.matchParentSize().then(wallpaperModifier).alpha(g.wallpaperOpacity)
                     )
                     Box(
                         modifier = Modifier
@@ -426,6 +433,8 @@ fun OrbitDynamicBackground(
             val w = size.width
             val h = size.height
             val pi = g.patternIntensity.coerceIn(0f, 1.35f)
+            // Read animated state in the drawing phase, not in composition.
+            val d = if (g.enableDecorAnimations) drift else 0.5f
             val dy = (d - 0.5f) * 26f
             val dx = (d - 0.5f) * 18f
 

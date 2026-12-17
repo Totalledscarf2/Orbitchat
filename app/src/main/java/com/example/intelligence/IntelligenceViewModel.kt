@@ -446,17 +446,21 @@ class IntelligenceViewModel(
 
     private val _pendingDeletions = MutableStateFlow<Set<String>>(emptySet())
     val pendingDeletions = _pendingDeletions.asStateFlow()
+    private val _undoableDeletions = MutableStateFlow<Set<String>>(emptySet())
+    val undoableDeletions = _undoableDeletions.asStateFlow()
     private val deletionJobs = mutableMapOf<String, Job>()
 
     fun deleteConversation(conversationId: String) {
         if (_uiState.value.isGenerating || conversationId in _pendingDeletions.value) return
         _pendingDeletions.update { it + conversationId }
+        _undoableDeletions.update { it + conversationId }
         if (_uiState.value.activeConversationId == conversationId) startNewConversation()
         deletionJobs[conversationId] = viewModelScope.launch {
             try {
                 kotlinx.coroutines.delay(7000)
                 // Once the grace period expires, no longer advertise Undo.
                 deletionJobs.remove(conversationId)
+                _undoableDeletions.update { it - conversationId }
                 if (currentUserId.isNullOrBlank()) container.intelligenceStore.deleteConversation(conversationId)
                 else container.firestoreRepo.deleteConversation(conversationId).getOrThrow()
                 _composerDrafts.update { it - conversationId }
@@ -466,6 +470,7 @@ class IntelligenceViewModel(
                 _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "No se pudo eliminar la conversación.") }
             } finally {
                 _pendingDeletions.update { it - conversationId }
+                _undoableDeletions.update { it - conversationId }
                 deletionJobs.remove(conversationId)
             }
         }

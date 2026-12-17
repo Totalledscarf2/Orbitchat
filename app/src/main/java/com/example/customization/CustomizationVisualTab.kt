@@ -338,6 +338,11 @@ fun VisualGlobalTab(
                 LabeledFloatSlider("Opacidad del fondo", g.wallpaperOpacity, 0f..1f, "${(g.wallpaperOpacity * 100).roundToInt()}%") { v ->
                     viewModel.updateGlobal { it.copy(wallpaperOpacity = v) }
                 }
+                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    LabeledFloatSlider("Desenfoque real del fondo", g.wallpaperBlurDp, 0f..24f, "${g.wallpaperBlurDp.roundToInt()} dp") { v ->
+                        viewModel.updateGlobal { it.copy(wallpaperBlurDp = v) }
+                    }
+                } else Text("El desenfoque del fondo requiere Android 12 o superior.", style = MaterialTheme.typography.labelSmall)
 
                 Text("PATRÓN DINÁMICO", style = MaterialTheme.typography.labelSmall, color = c.primary)
                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

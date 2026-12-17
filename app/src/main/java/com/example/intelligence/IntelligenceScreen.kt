@@ -115,6 +115,7 @@ fun IntelligenceScreen(
     val profile by viewModel.profileState.collectAsStateWithLifecycle()
     val allConversations by viewModel.conversations.collectAsStateWithLifecycle()
     val pendingDeletions by viewModel.pendingDeletions.collectAsStateWithLifecycle()
+    val undoableDeletions by viewModel.undoableDeletions.collectAsStateWithLifecycle()
     val conversations = remember(allConversations, pendingDeletions) { allConversations.filterNot { it.id in pendingDeletions } }
     val messages by viewModel.activeMessages.collectAsStateWithLifecycle()
     val models by viewModel.catalogModels.collectAsStateWithLifecycle()
@@ -222,7 +223,7 @@ fun IntelligenceScreen(
                 onOpenCodeMode = { activeMode = IntelligenceMode.CODE_STUDIO },
                 onOpenLabMode = { activeMode = IntelligenceMode.LAB },
                 onClearError = { viewModel.clearError() },
-                pendingDeletionIds = pendingDeletions,
+                pendingDeletionIds = undoableDeletions,
                 onUndoDeletion = viewModel::undoConversationDeletion,
                 modifier = modifier
             )
@@ -482,7 +483,7 @@ fun IntelligenceScreen(
                     onRenameConversation = viewModel::renameConversation,
                     onTogglePinConversation = viewModel::togglePinConversation,
                     onDeleteConversation = viewModel::deleteConversation,
-                    pendingDeletionIds = pendingDeletions,
+                    pendingDeletionIds = undoableDeletions,
                     onUndoDeletion = viewModel::undoConversationDeletion,
                     accent = accent,
                     modifier = Modifier.weight(1f)
@@ -504,7 +505,7 @@ fun IntelligenceScreen(
             onTogglePin = viewModel::togglePinConversation,
             onDelete = viewModel::deleteConversation,
             onDuplicate = { conv -> viewModel.duplicateConversation(conv); showFocusedHistoryDialog = false },
-            pendingDeletionIds = pendingDeletions,
+            pendingDeletionIds = undoableDeletions,
             onUndoDeletion = viewModel::undoConversationDeletion,
             onNewChat = { viewModel.startNewConversation() },
             onDismiss = { showFocusedHistoryDialog = false }
@@ -681,6 +682,7 @@ private fun ChatWorkspace(
                                     }.padding(vertical = 2.dp)
                                 )
                             }
+                            if (!isUser && msg.modelId.isNotBlank()) Text(msg.modelId, style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
                             ChatMessageActionRow(
                                 content = msg.content,
                                 accentColor = accent,
@@ -721,6 +723,7 @@ private fun ChatWorkspace(
                                     )
                                 }
                             }
+                            if (!isUser && msg.modelId.isNotBlank()) Text(msg.modelId, style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
                             ChatMessageActionRow(
                                 content = msg.content,
                                 accentColor = accent,
@@ -781,6 +784,7 @@ private fun ChatWorkspace(
                                     )
                                 }
                             }
+                            if (!isUser && msg.modelId.isNotBlank()) Text(msg.modelId, style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
                             ChatMessageActionRow(
                                 content = msg.content,
                                 accentColor = accent,
