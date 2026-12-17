@@ -178,14 +178,15 @@ class GeminiAiService {
         if (userApiKey.isNotBlank()) {
             val reply = executeUserKeyGenerateText(
                 apiKey = userApiKey,
-                systemPrompt = systemPrompt,
+                systemPrompt = orbitModelIdentityPrompt(systemPrompt, modelId),
                 history = history,
                 userMessage = composedUserMessage,
                 attachedBitmaps = attachedBitmaps,
                 attachedPdfDocuments = pdfDocs,
                 temperature = temperature,
                 maxTokens = maxTokens.coerceAtLeast(512),
-                jsonMode = false
+                jsonMode = false,
+                modelIds = listOf(modelId)
             )
             emit(reply)
             return@flow
@@ -197,15 +198,11 @@ class GeminiAiService {
             )
         }
 
-        val primaryName = when (modelId) {
-            "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen" -> modelId
-            else -> "gemini-4-hydrogen"
-        }
-        val primaryLevel = if (primaryName == "gemini-3.5-flash-lite") ThinkingLevel.MINIMAL else ThinkingLevel.LOW
-        val primary = buildTextModel(primaryName, primaryLevel, systemPrompt, temperature, maxTokens.coerceAtLeast(512))
-        val fallback = buildTextModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, systemPrompt, temperature, maxTokens.coerceAtLeast(512))
+        // A chat must not silently impersonate the selected model after a fallback.
+        val primaryLevel = if (modelId == "gemini-3.5-flash-lite") ThinkingLevel.MINIMAL else ThinkingLevel.LOW
+        val model = buildTextModel(modelId, primaryLevel, orbitModelIdentityPrompt(systemPrompt, modelId), temperature, maxTokens.coerceAtLeast(512))
 
-        val fullText = runWithFallback(primary, fallback) { model ->
+        val fullText = withTimeout(FALLBACK_TIMEOUT_MS) {
             val chatHistory = history.map { (role, text) ->
                 content(if (role == "assistant" || role == "model") "model" else "user") {
                     text(text)
@@ -469,11 +466,11 @@ class GeminiAiService {
         attachedPdfDocuments: List<OrbitDocumentAttachment> = emptyList(),
         temperature: Float,
         maxTokens: Int,
-        jsonMode: Boolean
+        jsonMode: Boolean,
+        modelIds: List<String> = listOf("gemini-2.5-flash", "gemini-2.0-flash")
     ): String = withContext(Dispatchers.IO) {
-        val candidates = listOf("gemini-2.5-flash", "gemini-2.0-flash")
         var lastError: Throwable? = null
-        for (modelName in candidates) {
+        for (modelName in modelIds) {
             val attempt = runCatching {
                 callRestGenerateContent(
                     apiKey = apiKey,

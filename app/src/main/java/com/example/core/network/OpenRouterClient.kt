@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.util.Base64
 import com.example.core.ai.DocumentAttachmentHelper
 import com.example.core.ai.OrbitDocumentAttachment
+import com.example.core.ai.orbitModelIdentityPrompt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -154,9 +155,10 @@ class OpenRouterClient(
             throw IllegalStateException("OpenRouter API Key no configurada. Agrégala en el apartado Llaves.")
         }
 
-        val resolvedSystemPrompt = systemPrompt?.takeIf { it.isNotBlank() }
+        val baseSystemPrompt = systemPrompt?.takeIf { it.isNotBlank() }
             ?: ("Eres ORBIT Intelligence. Responde con precisión técnica y claridad. " +
                 "Nunca inventes fuentes web; solo cita fuentes que hayas recibido en resultados de búsqueda reales.")
+        val resolvedSystemPrompt = orbitModelIdentityPrompt(baseSystemPrompt, model.id, model.name)
 
         val textDocsBlock = DocumentAttachmentHelper.buildTextDocumentsPromptBlock(attachedDocuments)
         val effectiveUserPrompt = if (textDocsBlock.isNotBlank()) {
