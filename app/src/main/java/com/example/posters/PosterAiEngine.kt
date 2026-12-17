@@ -32,7 +32,40 @@ data class PosterNaturalEditPlan(
     val switchToStrategy: PosterTextStrategy? = null
 )
 
-class PosterAiEngine(private val geminiAi: GeminiAiService) {
+class PosterAiEngine(
+    private val geminiAi: GeminiAiService,
+    private val openRouter: com.example.core.network.OpenRouterClient? = null
+) {
+    private suspend fun selectedModel(brief: PosterBrief): com.example.core.network.AiModelDescriptor? {
+        val id = brief.openRouterModelId.trim()
+        if (id.isEmpty()) return null
+        return requireNotNull(openRouter).fetchLiveModels().firstOrNull { it.id == id }
+            ?: error("Modelo de OpenRouter no encontrado: $id")
+    }
+
+    private fun imageOutput(model: com.example.core.network.AiModelDescriptor): Boolean =
+        model.modalityLabel.substringAfter("->", "").contains("image", ignoreCase = true)
+
+    suspend fun resolveGenerationBrief(brief: PosterBrief): PosterBrief {
+        val model = selectedModel(brief) ?: return brief
+        return if (!imageOutput(model) && brief.textStrategy != PosterTextStrategy.ART_ONLY)
+            brief.copy(textStrategy = PosterTextStrategy.HYBRID_OVERLAY) else brief
+    }
+
+    private suspend fun structured(brief: PosterBrief, prompt: String, schema: Schema, maxTokens: Int): String {
+        val model = selectedModel(brief)
+        if (model == null || imageOutput(model)) return geminiAi.generateStructuredJson(prompt, schema, maxTokens = maxTokens)
+        val result = requireNotNull(openRouter).chatCompletionWithOptionalTavilyTool(
+            model = model, history = emptyList(), userPrompt = prompt + "\nReturn only a valid JSON object with the requested fields.",
+            attachedBitmaps = emptyList(), temperature = 0.5, maxTokens = maxTokens,
+            allowAutonomousTavilyTool = false, canAffordSearchTokens = { false }, onToolStatus = {}
+        ).content
+        val start = result.indexOf('{')
+        val end = result.lastIndexOf('}')
+        require(start >= 0 && end > start) { "El modelo no devolvió JSON válido." }
+        return JSONObject(result.substring(start, end + 1)).toString()
+    }
+
 
     suspend fun parseFreeformIdeaToBrief(
         freeformText: String,
@@ -68,11 +101,7 @@ class PosterAiEngine(private val geminiAi: GeminiAiService) {
             appendLine("Responde únicamente JSON válido siguiendo el esquema.")
         }
 
-        val rawJson = geminiAi.generateStructuredJson(
-            prompt = prompt,
-            schema = schema,
-            maxTokens = 2048
-        )
+        val rawJson = structured(currentBrief, prompt + "\nJSON keys: mainTitle, subtitle, secondaryText, additionalInfo, theme, compositionDescription, creativeMode, complexity.", schema, 2048)
         val json = JSONObject(rawJson)
         return currentBrief.copy(
             freeformIdea = freeformText,
@@ -173,11 +202,7 @@ class PosterAiEngine(private val geminiAi: GeminiAiService) {
             appendLine("Genera también `overlayLayers` con posiciones (xFraction, yFraction, widthFraction), fuentes de OrbitFontChoice y colores hex con excelente legibilidad para los textos no vacíos del brief.")
         }
 
-        val rawJson = geminiAi.generateStructuredJson(
-            prompt = prompt,
-            schema = schema,
-            maxTokens = 4096
-        )
+        val rawJson = structured(brief, prompt + "\nJSON keys: conceptSummary, compositionPlan, visualHierarchyNotes, typographyDirection, colorStrategy, legibilityNotes, imageGenerationPrompt, negativeGuidance, suggestedPaletteHex (array), overlayLayers (array of objects with role, text, xFraction, yFraction, widthFraction, fontChoice, fontSizeSpBase, uppercase, colorHex, pillBackgroundHex, alignment).", schema, 4096)
         val json = JSONObject(rawJson)
 
         val paletteArr = json.optJSONArray("suggestedPaletteHex")
@@ -257,6 +282,34 @@ class PosterAiEngine(private val geminiAi: GeminiAiService) {
             }
         }
 
+        val selected = selectedModel(brief)
+        if (selected != null) {
+            if (imageOutput(selected)) return requireNotNull(openRouter).generatePosterImage(selected.id, finalPrompt, referenceBitmap)
+            val result = requireNotNull(openRouter).chatCompletionWithOptionalTavilyTool(
+                model = selected, history = emptyList(),
+                userPrompt = finalPrompt + "\nDesign the background as JSON only: {background: hex color, shapes: [{type: rect or oval, x: 0..1, y: 0..1, w: 0..1, h: 0..1, color: hex color}]}. Use creative geometry and leave room for editable text. No text in shapes.",
+                attachedBitmaps = emptyList(), temperature = 0.7, maxTokens = 4096,
+                allowAutonomousTavilyTool = false, canAffordSearchTokens = { false }, onToolStatus = {}
+            ).content
+            val json = JSONObject(result.substring(result.indexOf('{'), result.lastIndexOf('}') + 1))
+            val (w, h) = brief.format.resolveExportDimensions(brief.customWidthRatio, brief.customHeightRatio)
+            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bitmap)
+            fun color(value: String, fallback: Int): Int = runCatching { android.graphics.Color.parseColor(value) }.getOrDefault(fallback)
+            canvas.drawColor(color(json.optString("background"), android.graphics.Color.BLACK))
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            val shapes = json.optJSONArray("shapes") ?: JSONArray()
+            for (i in 0 until minOf(shapes.length(), 150)) {
+                val shape = shapes.optJSONObject(i) ?: continue
+                fun fraction(key: String): Float = shape.optDouble(key, 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+                val x = fraction("x") * w
+                val y = fraction("y") * h
+                val rect = android.graphics.RectF(x, y, x + fraction("w") * w, y + fraction("h") * h)
+                paint.color = color(shape.optString("color"), android.graphics.Color.WHITE)
+                if (shape.optString("type") == "oval") canvas.drawOval(rect, paint) else canvas.drawRect(rect, paint)
+            }
+            return bitmap
+        }
         return geminiAi.generatePosterImage(
             prompt = finalPrompt,
             aspectRatio = ratio,
@@ -303,11 +356,7 @@ class PosterAiEngine(private val geminiAi: GeminiAiService) {
             appendLine("Fuentes disponibles: ${OrbitFontChoice.entries.joinToString { it.name }}")
         }
 
-        val rawJson = geminiAi.generateStructuredJson(
-            prompt = prompt,
-            schema = schema,
-            maxTokens = 2048
-        )
+        val rawJson = structured(revision.brief, prompt + "\nJSON keys: requiresVisualRegeneration, keepReferenceBitmap, imageEditPrompt, changeNote, updatedConceptSummary, updatedColorStrategy, fontChoiceOverride, primaryColorHexOverride, backgroundTintHex, backgroundTintStrength, contrastMultiplier, overlayDensityTarget, switchToStrategy.", schema, 2048)
         val json = JSONObject(rawJson)
         val tintStr = json.optDouble("backgroundTintStrength", -1.0).toFloat()
         val contrastVal = json.optDouble("contrastMultiplier", -1.0).toFloat()

@@ -182,7 +182,7 @@ class PostersViewModel(
             _uiState.update { it.copy(errorMessage = "Ingresa al menos un título principal o describe tu póster.") }
             return
         }
-        val normalizedBrief = if (brief.mainTitle.isBlank()) {
+        val initialBrief = if (brief.mainTitle.isBlank()) {
             brief.copy(mainTitle = brief.freeformIdea.take(36).ifBlank { "ORBIT POSTER" })
         } else brief
 
@@ -196,6 +196,7 @@ class PostersViewModel(
                 )
             }
             try {
+                val normalizedBrief = aiEngine.resolveGenerationBrief(initialBrief)
                 val bundle = aiEngine.buildArtDirectionAndLayout(normalizedBrief, availableAesthetics)
                 _uiState.update {
                     it.copy(loadingPhaseLabel = "2/2 Renderizando arte visual del póster (30–60s)...")
@@ -781,7 +782,7 @@ class PostersViewModel(
                 initializer {
                     PostersViewModel(
                         appContext = container.appContext,
-                        aiEngine = PosterAiEngine(container.geminiAi),
+                        aiEngine = PosterAiEngine(container.geminiAi, container.openRouterClient),
                         localStore = container.posterStore,
                         firestoreRepo = container.firestoreRepo,
                         uid = uid

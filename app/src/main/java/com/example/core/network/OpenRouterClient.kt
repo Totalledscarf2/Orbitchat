@@ -383,6 +383,28 @@ class OpenRouterClient(
         }
     }
 
+    suspend fun generatePosterImage(modelId: String, prompt: String, reference: Bitmap?): Bitmap = withContext(Dispatchers.IO) {
+        val key = SecretsConfig.openRouterApiKey
+        require(key.isNotBlank()) { "Configura tu OpenRouter API Key." }
+        val parts = JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
+        if (reference != null) parts.put(JSONObject().put("type", "image_url").put("image_url",
+            JSONObject().put("url", "data:image/jpeg;base64," + bitmapToBase64Jpeg(reference))))
+        val payload = JSONObject().put("model", modelId)
+            .put("modalities", JSONArray().put("image").put("text"))
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", parts)))
+        val request = Request.Builder().url("https://openrouter.ai/api/v1/chat/completions")
+            .addHeader("Authorization", "Bearer $key").post(payload.toString().toRequestBody(jsonMedia)).build()
+        httpClient.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            check(response.isSuccessful) { "OpenRouter imagen HTTP ${response.code}: ${raw.take(200)}" }
+            val url = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                ?.optJSONArray("images")?.optJSONObject(0)?.optJSONObject("image_url")?.optString("url").orEmpty()
+            require(url.startsWith("data:image/") && url.contains(";base64,")) { "OpenRouter no devolvió una imagen compatible." }
+            val bytes = Base64.decode(url.substringAfter(","), Base64.DEFAULT)
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("Imagen inválida.")
+        }
+    }
+
     private fun bitmapToBase64Jpeg(bitmap: Bitmap): String {
         val scale = minOf(800f / bitmap.width, 800f / bitmap.height, 1f)
         val target = if (scale < 1f) {

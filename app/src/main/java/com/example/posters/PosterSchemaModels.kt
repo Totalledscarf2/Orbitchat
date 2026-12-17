@@ -227,7 +227,8 @@ data class PosterBrief(
             weight = 1f
         )
     ),
-    val customPaletteHex: List<String> = emptyList()
+    val customPaletteHex: List<String> = emptyList(),
+    val openRouterModelId: String = ""
 ) {
     fun toJsonObject(): JSONObject = JSONObject().apply {
         put("mainTitle", mainTitle)
@@ -246,6 +247,7 @@ data class PosterBrief(
         put("complexity", complexity.name)
         put("aestheticBindings", JSONArray(aestheticBindings.map { it.toJsonObject() }))
         put("customPaletteHex", JSONArray(customPaletteHex))
+        put("openRouterModelId", openRouterModelId)
     }
 
     companion object {
@@ -279,7 +281,8 @@ data class PosterBrief(
                 qualityMode = PosterImageQualityMode.fromString(obj.optString("qualityMode")),
                 complexity = PosterComplexity.fromString(obj.optString("complexity")),
                 aestheticBindings = bindings.ifEmpty { PosterBrief().aestheticBindings },
-                customPaletteHex = palette
+                customPaletteHex = palette,
+                openRouterModelId = obj.optString("openRouterModelId", "")
             )
         }
     }

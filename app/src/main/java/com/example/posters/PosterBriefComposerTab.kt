@@ -78,6 +78,19 @@ fun PosterBriefComposerTab(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 26.dp)
     ) {
+        item {
+            OrbitPanel(accentColor = accent, contentPadding = PaddingValues(14.dp)) {
+                Text("Modelo de generación", color = c.textPrimary, style = MaterialTheme.typography.titleMedium)
+                Text("Vacío: Gemini. Selecciona un modelo de OpenRouter o escribe su ID.", color = c.textSecondary)
+                OrbitAdaptiveTextField(
+                    value = brief.openRouterModelId,
+                    onValueChange = { value -> onUpdateBrief { it.copy(openRouterModelId = value) } },
+                    placeholder = "ID de OpenRouter (proveedor/modelo)",
+                    maxLines = 1,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
         // 1. Freeform Natural Language Idea Parser
         item {
             OrbitPanel(accentColor = accent, contentPadding = PaddingValues(14.dp)) {
