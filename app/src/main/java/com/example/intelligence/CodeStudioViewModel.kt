@@ -58,6 +58,7 @@ class CodeStudioViewModel(
     private val _uiState = MutableStateFlow(CodeStudioUiState())
     private var generationJob: Job? = null
     private var modelJob: Job? = null
+    private var modelSelectionSequence = 0L
     val uiState: StateFlow<CodeStudioUiState> = _uiState.asStateFlow()
 
     val savedApps: StateFlow<List<OrbitCodeApp>> = (
@@ -136,6 +137,8 @@ class CodeStudioViewModel(
 
     fun selectModelId(id: String) {
         if (_uiState.value.isGenerating) return
+        val sequence = ++modelSelectionSequence
+        val targetAppId = _uiState.value.selectedAppId
         modelJob?.cancel()
         modelJob = viewModelScope.launch {
             _uiState.update { it.copy(isResolvingModel = true, modelUnavailable = false) }
@@ -144,11 +147,15 @@ class CodeStudioViewModel(
                 val model = builtInGeminiModels.firstOrNull { it.id == chosen }
                     ?: catalogModels.value.firstOrNull { it.id == chosen && it.modalityLabel.substringAfter("->", "").contains("text", true) }
                     ?: container.openRouterClient.resolveTextModel(chosen)
+                currentCoroutineContext().ensureActive()
+                if (sequence != modelSelectionSequence || targetAppId != _uiState.value.selectedAppId) return@launch
                 _uiState.update { it.copy(selectedModel = model, modelUnavailable = false, errorMessage = null) }
-                saveSettings(_uiState.value.selectedAppId, _uiState.value)
+                saveSettings(targetAppId, _uiState.value)
             } catch (e: CancellationException) { throw e }
-              catch (e: Exception) { _uiState.update { it.copy(modelUnavailable = true, errorMessage = "No se pudo cargar el modelo elegido. Selecciona otro: ${e.localizedMessage.orEmpty()}") } }
-            finally { _uiState.update { it.copy(isResolvingModel = false) } }
+              catch (e: Exception) {
+                  if (sequence == modelSelectionSequence) _uiState.update { it.copy(modelUnavailable = true, errorMessage = "No se pudo cargar el modelo elegido. Selecciona otro: ${e.localizedMessage.orEmpty()}") }
+              }
+            finally { if (sequence == modelSelectionSequence) _uiState.update { it.copy(isResolvingModel = false) } }
         }
     }
 
