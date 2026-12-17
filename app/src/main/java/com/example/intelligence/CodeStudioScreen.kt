@@ -85,6 +85,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -132,6 +134,7 @@ fun CodeStudioScreen(
     }
 
     var showModelDialog by remember { mutableStateOf(false) }
+    var showGenerationSettings by remember { mutableStateOf(false) }
     var appToDelete by remember { mutableStateOf<OrbitCodeApp?>(null) }
 
     val importHtmlLauncher = rememberLauncherForActivityResult(
@@ -179,7 +182,9 @@ fun CodeStudioScreen(
                 uiState = uiState,
                 savedApps = savedApps,
                 accent = accent,
-                onPickModel = { showModelDialog = true },
+                onPickModel = { if (!uiState.isGenerating) showModelDialog = true },
+                onGenerationSettings = { if (!uiState.isGenerating && !uiState.isResolvingModel) showGenerationSettings = true },
+                onStopGeneration = viewModel::stopGeneration,
                 onToggleInheritAesthetic = viewModel::setInheritActiveAesthetic,
                 onCreateApp = { prompt -> viewModel.createNewApp(prompt, aes) },
                 onOpenApp = { app -> viewModel.openApp(app.id, 0) },
@@ -198,7 +203,9 @@ fun CodeStudioScreen(
                 accent = accent,
                 onBackToMyApps = { viewModel.closeWorkspaceToMyApps() },
                 onSelectTab = viewModel::setWorkspaceTab,
-                onPickModel = { showModelDialog = true },
+                onPickModel = { if (!uiState.isGenerating) showModelDialog = true },
+                onGenerationSettings = { if (!uiState.isGenerating && !uiState.isResolvingModel) showGenerationSettings = true },
+                onStopGeneration = viewModel::stopGeneration,
                 onReloadPreview = viewModel::reloadPreview,
                 onConsoleError = viewModel::reportConsoleError,
                 onFixConsoleErrors = { viewModel.fixConsoleErrors(aes) },
@@ -217,17 +224,25 @@ fun CodeStudioScreen(
     }
 
     if (showModelDialog) {
-        ModelCatalogDialog(
-            models = models,
-            selectedModel = uiState.selectedModel,
-            isRefreshing = false,
-            statusMessage = null,
-            onRefresh = onRefreshCatalog,
-            onSelect = {
-                viewModel.selectModel(it)
-                showModelDialog = false
-            },
+        com.example.core.ui.OrbitModelPicker(
+            selectedId = uiState.selectedModel.id,
+            onSelect = { id -> viewModel.selectModelId(id); showModelDialog = false },
+            loadModels = viewModel::loadModels,
+            textOnly = true,
+            enabled = !uiState.isGenerating,
+            dialogOnly = true,
             onDismiss = { showModelDialog = false }
+        )
+    }
+
+    if (showGenerationSettings) {
+        CodeStudioGenerationSettingsDialog(
+            state = uiState,
+            onApply = { temp, tokens, inherit ->
+                viewModel.updateGenerationSettings(temp, tokens, inherit)
+                showGenerationSettings = false
+            },
+            onDismiss = { showGenerationSettings = false }
         )
     }
 
@@ -262,6 +277,8 @@ private fun CodeStudioHomeContent(
     savedApps: List<OrbitCodeApp>,
     accent: Color,
     onPickModel: () -> Unit,
+    onGenerationSettings: () -> Unit,
+    onStopGeneration: () -> Unit,
     onToggleInheritAesthetic: (Boolean) -> Unit,
     onCreateApp: (String) -> Unit,
     onOpenApp: (OrbitCodeApp) -> Unit,
@@ -438,11 +455,15 @@ private fun CodeStudioHomeContent(
                     }
                     Switch(
                         checked = uiState.inheritActiveAesthetic,
-                        onCheckedChange = onToggleInheritAesthetic
+                        onCheckedChange = onToggleInheritAesthetic,
+                        enabled = !uiState.isGenerating && !uiState.isResolvingModel
                     )
                 }
 
                 Spacer(Modifier.height(10.dp))
+                TextButton(onClick = onGenerationSettings, enabled = !uiState.isGenerating && !uiState.isResolvingModel) {
+                    Text("Parámetros · ${uiState.maxTokens} tokens · T ${"%.2f".format(uiState.temperature)}")
+                }
                 Text("PLANTILLAS RÁPIDAS", style = MaterialTheme.typography.labelSmall, color = accent)
                 Spacer(Modifier.height(6.dp))
                 Row(
@@ -485,11 +506,14 @@ private fun CodeStudioHomeContent(
                     }
                 }
 
+                if (uiState.isGenerating) {
+                    TextButton(onClick = onStopGeneration, enabled = !uiState.isCommitting) { Text(if (uiState.isCommitting) "Guardando..." else "Detener generación") }
+                }
                 Spacer(Modifier.height(12.dp))
                 OrbitActionButton(
                     text = if (uiState.isGenerating) "Construyendo app..." else "Crear app",
                     icon = Icons.Default.AutoAwesome,
-                    enabled = promptDraft.isNotBlank() && !uiState.isGenerating,
+                    enabled = promptDraft.isNotBlank() && !uiState.isGenerating && !uiState.isResolvingModel && !uiState.modelUnavailable,
                     onClick = { onCreateApp(promptDraft) },
                     accent = accent,
                     modifier = Modifier.fillMaxWidth().testTag("code_studio_create_button")
@@ -606,7 +630,7 @@ private fun MyAppCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "v${app.versions.size.coerceAtLeast(1)} · ${app.aestheticName} · $dateLabel",
+                    text = "v${app.versions.maxOfOrNull { it.versionNumber } ?: 1} · ${app.aestheticName} · $dateLabel",
                     style = MaterialTheme.typography.labelSmall,
                     color = accent
                 )
@@ -665,6 +689,8 @@ private fun CodeAppWorkspaceContent(
     onBackToMyApps: () -> Unit,
     onSelectTab: (Int) -> Unit,
     onPickModel: () -> Unit,
+    onGenerationSettings: () -> Unit,
+    onStopGeneration: () -> Unit,
     onReloadPreview: () -> Unit,
     onConsoleError: (String) -> Unit,
     onFixConsoleErrors: () -> Unit,
@@ -709,7 +735,7 @@ private fun CodeAppWorkspaceContent(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "v${app.versions.size.coerceAtLeast(1)} · ${uiState.selectedModel.name} (toca para renombrar)",
+                        text = "v${app.versions.maxOfOrNull { it.versionNumber } ?: 1} · ${uiState.selectedModel.name} (toca para renombrar)",
                         style = MaterialTheme.typography.labelSmall,
                         color = accent,
                         maxLines = 1,
@@ -728,6 +754,9 @@ private fun CodeAppWorkspaceContent(
 
         Spacer(Modifier.height(8.dp))
 
+        TextButton(onClick = onGenerationSettings, enabled = !uiState.isGenerating && !uiState.isResolvingModel) {
+            Text("Parámetros · ${uiState.maxTokens} tokens · T ${"%.2f".format(uiState.temperature)}")
+        }
         // Tab switcher: Preview | Código | Versiones
         Row(
             modifier = Modifier
@@ -784,6 +813,7 @@ private fun CodeAppWorkspaceContent(
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (uiState.workspaceTab) {
                 0 -> LiveAppPreviewTab(
+                    appId = app.id,
                     htmlCode = app.htmlCode,
                     reloadNonce = uiState.previewReloadNonce,
                     consoleErrors = uiState.consoleErrors,
@@ -797,13 +827,15 @@ private fun CodeAppWorkspaceContent(
                 1 -> CodeInspectorAndEditorTab(
                     htmlCode = app.htmlCode,
                     accent = accent,
-                    onSaveManualCode = onSaveManualCode
+                    onSaveManualCode = onSaveManualCode,
+                    enabled = !uiState.isGenerating
                 )
                 else -> AppVersionsTab(
                     versions = app.versions,
                     currentHtml = app.htmlCode,
                     accent = accent,
-                    onRestore = onRestoreVersion
+                    onRestore = onRestoreVersion,
+                    enabled = !uiState.isGenerating
                 )
             }
         }
@@ -817,6 +849,8 @@ private fun CodeAppWorkspaceContent(
                 color = accent,
                 modifier = Modifier.padding(top = 3.dp)
             )
+            if (uiState.streamingRawOutput.isNotBlank()) Text(uiState.streamingRawOutput.takeLast(400), maxLines = 4, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = c.textSecondary)
+            TextButton(onClick = onStopGeneration, enabled = !uiState.isCommitting) { Text(if (uiState.isCommitting) "Guardando..." else "Detener generación") }
         }
 
         Spacer(Modifier.height(6.dp))
@@ -856,7 +890,7 @@ private fun CodeAppWorkspaceContent(
                 )
             }
 
-            val canSend = iterateDraft.isNotBlank() && !uiState.isGenerating
+            val canSend = iterateDraft.isNotBlank() && !uiState.isGenerating && !uiState.isResolvingModel && !uiState.modelUnavailable
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -923,6 +957,7 @@ private fun CodeAppWorkspaceContent(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun LiveAppPreviewTab(
+    appId: String,
     htmlCode: String,
     reloadNonce: Int,
     consoleErrors: List<String>,
@@ -979,7 +1014,8 @@ private fun LiveAppPreviewTab(
             border = BorderStroke(1.2.dp, c.border),
             color = c.surfaceOpaque
         ) {
-            var lastLoadedSignature by remember { mutableStateOf("") }
+            val origin = remember(appId) { "https://app-" + java.security.MessageDigest.getInstance("SHA-256").digest(appId.toByteArray(Charsets.UTF_8)).take(16).joinToString("") { "%02x".format(it.toInt() and 0xff) } + ".orbit.invalid/" }
+            androidx.compose.runtime.key(appId) {
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
@@ -987,6 +1023,14 @@ private fun LiveAppPreviewTab(
                         settings.domStorageEnabled = true
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
+                        settings.blockNetworkLoads = true
+                        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        settings.javaScriptCanOpenWindowsAutomatically = false
+                        settings.setSupportMultipleWindows(false)
+                        @Suppress("DEPRECATION")
+                        settings.allowFileAccessFromFileURLs = false
+                        @Suppress("DEPRECATION")
+                        settings.allowUniversalAccessFromFileURLs = false
                         settings.loadsImagesAutomatically = true
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = true
@@ -999,7 +1043,7 @@ private fun LiveAppPreviewTab(
                         webChromeClient = object : WebChromeClient() {
                             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                                 if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                                    onConsoleError(consoleMessage.message().orEmpty())
+                                    onConsoleError("Línea ${consoleMessage.lineNumber()}: ${consoleMessage.message().orEmpty()}")
                                 }
                                 return super.onConsoleMessage(consoleMessage)
                             }
@@ -1008,10 +1052,10 @@ private fun LiveAppPreviewTab(
                 },
                 update = { webView ->
                     val sig = "${htmlCode.hashCode()}_$reloadNonce"
-                    if (lastLoadedSignature != sig) {
-                        lastLoadedSignature = sig
+                    if (webView.tag != sig) {
+                        webView.tag = sig
                         webView.loadDataWithBaseURL(
-                            "https://orbit.local/",
+                            origin,
                             htmlCode,
                             "text/html",
                             "UTF-8",
@@ -1019,8 +1063,10 @@ private fun LiveAppPreviewTab(
                         )
                     }
                 },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
+                onRelease = { view -> view.stopLoading(); view.destroy() }
             )
+            }
         }
     }
 }
@@ -1029,110 +1075,81 @@ private fun LiveAppPreviewTab(
 private fun CodeInspectorAndEditorTab(
     htmlCode: String,
     accent: Color,
-    onSaveManualCode: (String) -> Unit
+    onSaveManualCode: (String) -> Unit,
+    enabled: Boolean = true
 ) {
     val aes = LocalOrbitAesthetic.current
     val c = aes.colors
     val context = LocalContext.current
-    var isEditing by remember { mutableStateOf(false) }
-    var editableDraft by remember(htmlCode) { mutableStateOf(htmlCode) }
-
-    val highlightedCode = remember(htmlCode, c.primary, c.secondary, c.tertiary, c.textPrimary, c.textSecondary) {
-        buildSimpleSyntaxHighlight(
-            code = htmlCode,
-            baseColor = c.textPrimary,
-            tagColor = accent,
-            stringColor = c.tertiary,
-            keywordColor = c.secondary,
-            commentColor = c.textSecondary
-        )
+    var isEditing by remember(htmlCode) { mutableStateOf(false) }
+    var draft by remember(htmlCode) { mutableStateOf(TextFieldValue(htmlCode)) }
+    var undo by remember(htmlCode) { mutableStateOf(emptyList<TextFieldValue>()) }
+    var redo by remember(htmlCode) { mutableStateOf(emptyList<TextFieldValue>()) }
+    var showSearch by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var replacement by remember { mutableStateOf("") }
+    val matches = remember(draft.text, query) { codeStudioMatchOffsets(draft.text, query) }
+    val style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp, color = c.textPrimary)
+    val highlighted = remember(htmlCode, c.primary, c.secondary, c.tertiary, c.textPrimary, c.textSecondary) {
+        buildSimpleSyntaxHighlight(htmlCode, c.textPrimary, accent, c.tertiary, c.secondary, c.textSecondary)
     }
 
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    fun change(next: TextFieldValue) {
+        if (next.text != draft.text) {
+            undo = (undo + draft).takeLast(40)
+            redo = emptyList()
+        }
+        draft = next
+    }
+
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("index.html", style = MaterialTheme.typography.labelMedium, color = accent)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("ORBIT App HTML", if (isEditing) editableDraft else htmlCode))
-                        Toast.makeText(context, "Código copiado", Toast.LENGTH_SHORT).show()
-                    },
-                    shape = aes.chipShape()
-                ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Copiar")
-                }
-                if (isEditing) {
-                    OutlinedButton(
-                        onClick = {
-                            onSaveManualCode(editableDraft)
-                            isEditing = false
-                        },
-                        shape = aes.chipShape()
-                    ) {
-                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Guardar")
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = {
-                            editableDraft = htmlCode
-                            isEditing = true
-                        },
-                        shape = aes.chipShape()
-                    ) {
-                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Editar")
-                    }
-                }
+            TextButton(onClick = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("ORBIT App HTML", draft.text))
+                Toast.makeText(context, "Código copiado", Toast.LENGTH_SHORT).show()
+            }) { Text("Copiar") }
+            TextButton(onClick = { showSearch = !showSearch }) { Text("Buscar") }
+            if (isEditing) {
+                TextButton(onClick = { onSaveManualCode(draft.text); isEditing = false }, enabled = enabled && draft.text.isNotBlank()) { Text("Guardar") }
+                TextButton(onClick = { draft = TextFieldValue(htmlCode); undo = emptyList(); redo = emptyList(); isEditing = false }) { Text("Descartar") }
+            } else TextButton(onClick = { isEditing = true }, enabled = enabled) { Text("Editar") }
+        }
+        if (isEditing) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextButton(onClick = { redo = (redo + draft).takeLast(40); draft = undo.last(); undo = undo.dropLast(1) }, enabled = enabled && undo.isNotEmpty()) { Text("Deshacer") }
+            TextButton(onClick = { undo = (undo + draft).takeLast(40); draft = redo.last(); redo = redo.dropLast(1) }, enabled = enabled && redo.isNotEmpty()) { Text("Rehacer") }
+            Text("${draft.text.count { it == '\n' } + 1} líneas", style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterVertically))
+        }
+        if (showSearch) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(query, { query = it }, label = { Text("Buscar texto") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(replacement, { replacement = it }, label = { Text("Reemplazar") }, singleLine = true, modifier = Modifier.weight(1f))
             }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                Text("${matches.size} coincidencias", style = MaterialTheme.typography.labelSmall)
+                TextButton(onClick = {
+                    val offset = matches.firstOrNull { it >= draft.selection.max } ?: matches.first()
+                    isEditing = true
+                    draft = draft.copy(selection = TextRange(offset, offset + query.length))
+                }, enabled = matches.isNotEmpty() && enabled) { Text("Siguiente") }
+                TextButton(onClick = {
+                    isEditing = true
+                    change(TextFieldValue(draft.text.replace(query, replacement)))
+                }, enabled = matches.isNotEmpty() && enabled) { Text("Reemplazar todo") }
+            }
+            if (draft.selection.length > 0 && isEditing) Text("Línea ${draft.text.take(draft.selection.min).count { it == '\n' } + 1}", style = MaterialTheme.typography.labelSmall)
         }
 
-        OrbitPanel(
-            accentColor = accent,
-            contentPadding = PaddingValues(12.dp),
-            modifier = Modifier.weight(1f).fillMaxWidth()
-        ) {
-            if (isEditing) {
-                BasicTextField(
-                    value = editableDraft,
-                    onValueChange = { editableDraft = it },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        color = c.textPrimary
-                    ),
-                    cursorBrush = SolidColor(accent),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .horizontalScroll(rememberScrollState())
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .horizontalScroll(rememberScrollState())
-                ) {
-                    Text(
-                        text = highlightedCode,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp
-                        )
-                    )
-                }
+        val displayed = if (isEditing) draft.text else htmlCode
+        val numbers = remember(displayed) { (1..(displayed.count { it == '\n' } + 1)).joinToString("\n") }
+        OrbitPanel(accentColor = accent, contentPadding = PaddingValues(12.dp), modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(numbers, style = style.copy(color = c.textSecondary), softWrap = false)
+                if (isEditing) {
+                    BasicTextField(value = draft, onValueChange = { change(it) }, enabled = enabled,
+                        textStyle = style, cursorBrush = SolidColor(accent))
+                } else Text(highlighted, style = style, softWrap = false)
             }
         }
     }
@@ -1143,7 +1160,8 @@ private fun AppVersionsTab(
     versions: List<OrbitCodeAppVersion>,
     currentHtml: String,
     accent: Color,
-    onRestore: (OrbitCodeAppVersion) -> Unit
+    onRestore: (OrbitCodeAppVersion) -> Unit,
+    enabled: Boolean = true
 ) {
     val c = LocalOrbitAesthetic.current.colors
     val reversed = remember(versions) { versions.reversed() }
@@ -1166,7 +1184,7 @@ private fun AppVersionsTab(
                 ) {
                     Text("Versión v${ver.versionNumber} · $timeLabel", style = MaterialTheme.typography.labelMedium, color = accent)
                     if (!isCurrent) {
-                        TextButton(onClick = { onRestore(ver) }) {
+                        TextButton(onClick = { onRestore(ver) }, enabled = enabled) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Restaurar")
@@ -1182,6 +1200,13 @@ private fun AppVersionsTab(
                     Spacer(Modifier.height(4.dp))
                     Text(ver.summary, style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
                 }
+                if (ver.requestedModelId != null) {
+                    Text("Solicitado: ${ver.requestedModelId} · Respondió: ${ver.resolvedModelId ?: "no informado"}", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
+                    val tokens = ver.usageTokens?.let { "${if (ver.tokensEstimated) "~" else ""}$it tokens" } ?: "Tokens no informados"
+                    val cost = ver.estimatedCostUsd?.let { "USD ~${"%.5f".format(it)}" } ?: "Coste no disponible"
+                    val duration = ver.elapsedMillis?.let { "${"%.1f".format(it / 1000.0)} s" }.orEmpty()
+                    Text("$tokens · $cost · $duration", style = MaterialTheme.typography.labelSmall, color = accent)
+                }
             }
         }
     }
@@ -1195,7 +1220,8 @@ private fun buildSimpleSyntaxHighlight(
     keywordColor: Color,
     commentColor: Color
 ): AnnotatedString {
-    val trimmed = if (code.length > 24_000) code.take(24_000) + "\n<!-- ... -->" else code
+    if (code.length > 120_000) return AnnotatedString(code)
+    val trimmed = code
     return buildAnnotatedString {
         append(trimmed)
         addStyle(SpanStyle(color = baseColor), 0, trimmed.length)
@@ -1213,4 +1239,36 @@ private fun buildSimpleSyntaxHighlight(
             addStyle(SpanStyle(color = commentColor), m.range.first, m.range.last + 1)
         }
     }
+}
+
+@Composable
+private fun CodeStudioGenerationSettingsDialog(
+    state: CodeStudioUiState,
+    onApply: (Double, Int, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var temp by remember { mutableStateOf(state.temperature.toString()) }
+    var max by remember { mutableStateOf(state.maxTokens.toString()) }
+    var inherit by remember { mutableStateOf(state.inheritActiveAesthetic) }
+    val temperature = temp.replace(',', '.').toDoubleOrNull()
+    val tokens = max.toIntOrNull()
+    val valid = temperature != null && temperature in 0.0..1.5 && tokens != null && tokens in 256..65536
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Parámetros de Code Studio") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(if (state.selectedAppId == null) "Preferencias para proyectos nuevos" else "Preferencias de este proyecto")
+                OutlinedTextField(temp, { temp = it }, label = { Text("Temperatura (0–1,5)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(max, { max = it }, label = { Text("Tokens de salida (256–65536)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("El proveedor puede imponer límites inferiores. El máximo solicitado no garantiza esa longitud.", style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Heredar estética activa", modifier = Modifier.weight(1f))
+                    Switch(inherit, { inherit = it })
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { if (valid) onApply(temperature!!, tokens!!, inherit) }, enabled = valid) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
 }

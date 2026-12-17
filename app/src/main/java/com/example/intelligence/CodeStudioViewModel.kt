@@ -72,7 +72,6 @@ class CodeStudioViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     init {
-        restoreSettings(null, builtInGeminiModels.first().id)
         if (!currentUserId.isNullOrBlank()) {
             viewModelScope.launch {
                 runCatching {
@@ -93,7 +92,9 @@ class CodeStudioViewModel(
     private suspend fun persistApp(app: OrbitCodeApp) {
         container.codeAppsStore.upsertApp(app)
         if (!currentUserId.isNullOrBlank()) {
-            container.firestoreRepo.saveCodeApp(app)
+            container.firestoreRepo.saveCodeApp(app).onFailure { error ->
+                _uiState.update { it.copy(errorMessage = "Guardado local; falló la sincronización: ${error.localizedMessage.orEmpty()}") }
+            }
         }
     }
 
@@ -125,6 +126,8 @@ class CodeStudioViewModel(
                 builtInGeminiModels + openRouterList
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), builtInGeminiModels)
+
+    init { restoreSettings(null, builtInGeminiModels.first().id) }
 
     suspend fun loadModels(): List<AiModelDescriptor> = try {
         (builtInGeminiModels + container.openRouterClient.fetchLiveModels()).distinctBy { it.id }
@@ -501,7 +504,7 @@ class CodeStudioViewModel(
         val appId = _uiState.value.selectedAppId ?: return
         val currentApp = savedApps.value.firstOrNull { it.id == appId } ?: return
         val clean = newHtmlCode.trim()
-        if (clean.isBlank()) return
+        if (clean.isBlank() || clean == currentApp.htmlCode) return
 
         viewModelScope.launch {
             val now = System.currentTimeMillis()
