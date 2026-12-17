@@ -7,6 +7,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.atelier.AestheticPackage
 import com.example.core.OrbitContainer
+import com.example.core.ai.DefaultOrbitModelExecutor
+import com.example.core.ai.OrbitModelRequest
 import com.example.core.local.OrbitCodeApp
 import com.example.core.local.OrbitCodeAppVersion
 import com.example.core.local.CodeAgentTurn
@@ -25,6 +27,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -37,7 +41,7 @@ import kotlinx.coroutines.launch
 
 data class CodeStudioUiState(
     val selectedAppId: String? = null,
-    val workspaceTab: Int = 0, // Preview, files, versions, agent, doctor
+    val workspaceTab: Int = 0, // Preview, files, versions, agent, doctor, pro
     val contextFiles: Set<String>? = null,
     val includeAgentHistory: Boolean = true,
     val selectedModel: AiModelDescriptor = builtInGeminiModels.first(),
@@ -70,6 +74,23 @@ class CodeStudioViewModel(
     private fun settingsKey(appId: String?) = "$settingsScope:${appId ?: "new"}:"
     private val _uiState = MutableStateFlow(CodeStudioUiState())
     private var generationJob: Job? = null
+    private val executor = DefaultOrbitModelExecutor(container)
+    private val workflow = CodeStudioWorkflow(executor)
+    private val runStore = CodeStudioRunStore(container.appContext)
+    private val _proRun = MutableStateFlow<CodeWorkflowRun?>(null)
+    internal val proRun: StateFlow<CodeWorkflowRun?> = _proRun.asStateFlow()
+    init {
+        viewModelScope.launch {
+            _uiState.map { it.selectedAppId }.distinctUntilChanged().collectLatest { id ->
+                _proRun.value = null
+                if (id != null) {
+                    try { _proRun.value = runStore.latest(previewScope(id)) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { _uiState.update { it.copy(errorMessage="No se pudo leer la ejecución Pro: ${e.localizedMessage.orEmpty()}") } }
+                }
+            }
+        }
+    }
     private var modelJob: Job? = null
     private var modelSelectionSequence = 0L
     val uiState: StateFlow<CodeStudioUiState> = _uiState.asStateFlow()
@@ -303,7 +324,7 @@ class CodeStudioViewModel(
     }
 
     fun setWorkspaceTab(tab: Int) {
-        _uiState.update { it.copy(workspaceTab = tab.coerceIn(0, 4)) }
+        _uiState.update { it.copy(workspaceTab = tab.coerceIn(0, 5)) }
     }
 
     fun openApp(appId: String, initialTab: Int = 0) {
@@ -314,7 +335,7 @@ class CodeStudioViewModel(
                 selectedAppId = appId,
                 contextFiles = prefs.getStringSet(settingsKey(appId) + "contextFiles", null)?.toSet(),
                 includeAgentHistory = prefs.getBoolean(settingsKey(appId) + "agentHistory", true),
-                workspaceTab = initialTab.coerceIn(0, 4),
+                workspaceTab = initialTab.coerceIn(0, 5),
                 consoleErrors = emptyList(),
                 errorMessage = null,
                 statusMessage = null
@@ -812,6 +833,91 @@ class CodeStudioViewModel(
         }
     }
 
+    internal fun importProject(snapshot: CodeArchiveSnapshot, description: String) {
+        launchMutation {
+            val files=snapshot.files
+            CodeProjectFiles.validate(files)
+            require(isCompleteCodeStudioHtml(files.getValue(CodeProjectFiles.ENTRY))) { "index.html incompleto." }
+            val now=System.currentTimeMillis()
+            val id="app_"+java.util.UUID.randomUUID().toString()
+            val html=files.getValue(CodeProjectFiles.ENTRY)
+            val extras=files-CodeProjectFiles.ENTRY
+            val model=_uiState.value.selectedModel
+            val imported=OrbitCodeApp(id,snapshot.title.take(48).ifBlank { "Proyecto importado" },description,html,model.id,"Importado","Archivo local",
+                now,now,listOf(OrbitCodeAppVersion(1,"Importación",description,html,now,files=extras)),files=extras)
+            persistApp(imported)
+            _uiState.update { it.copy(selectedAppId=id,contextFiles=null,includeAgentHistory=true,workspaceTab=0,
+                previewReloadNonce=it.previewReloadNonce+1,statusMessage="Proyecto importado · ${files.size} archivos.") }
+        }
+    }
+
+    private suspend fun resolveWorkflowModel(id: String): AiModelDescriptor {
+        val model = catalogModels.value.firstOrNull { it.id == id } ?: container.openRouterClient.resolveTextModel(id)
+        require(model.provider in setOf("firebase_ai","openrouter")) { "Proveedor de modelo no admitido." }
+        if (model.provider == "openrouter") require(SecretsConfig.isOpenRouterConfigured) { "Configura OpenRouter en Llaves." }
+        return model
+    }
+
+    internal fun startProRun(instruction: String, models: List<String>, limits: List<Int>, budget: Long) {
+        val app=activeProject() ?: return
+        val state=_uiState.value
+        if(state.isGenerating || state.isCommitting || app.pendingProposal!=null || instruction.isBlank()) return
+        if(models.size!=3 || limits.size!=3 || models.any { it.isBlank() } || limits.any { it !in 256..32768 } || budget !in 1500..250000) {
+            _uiState.update { it.copy(errorMessage="Revisa modelos, límites y presupuesto.") }
+            return
+        }
+        val files=app.projectFiles()
+        val selected=(state.contextFiles ?: files.keys).intersect(files.keys).filterNot { CodeProjectFiles.isBinary(it) }.toSet()
+        val run=CodeWorkflowRun(baseHash=CodeProjectFiles.snapshotHash(files),instruction=instruction,projectInstructions=app.agentInstructions,
+            contextPaths=selected,steps=CODE_ROLES.mapIndexed { index,role -> CodeWorkflowStep(role,models[index],limits[index]) },
+            budget=budget,temperature=state.temperature)
+        executeProRun(app,run)
+    }
+
+    internal fun retryProRun() {
+        val app=activeProject() ?: return
+        val run=_proRun.value ?: return
+        if(run.status !in setOf("failed","cancelled","interrupted","queued") || app.pendingProposal!=null) return
+        executeProRun(app,run)
+    }
+
+    private fun executeProRun(app: OrbitCodeApp,run: CodeWorkflowRun) {
+        val state=_uiState.value
+        if(state.isGenerating || state.isCommitting) return
+        _uiState.update { it.copy(isGenerating=true,workspaceTab=5,generationStage="Equipo Pro · preparando ejecución",streamingRawOutput="",errorMessage=null,statusMessage=null) }
+        generationJob=viewModelScope.launch {
+            try {
+                val scope=previewScope(app.id)
+                val result=workflow.run(run,app.projectFiles(),::resolveWorkflowModel,{ updated ->
+                    runStore.save(scope,updated)
+                    _proRun.value=updated
+                    _uiState.update { it.copy(generationStage="Equipo Pro · " + (updated.steps.firstOrNull { step -> step.status=="running" }?.role ?: updated.status)) }
+                },{ partial -> _uiState.update { it.copy(streamingRawOutput=partial.takeLast(4000)) } },app.title)
+                _proRun.value=result
+                _uiState.update { it.copy(statusMessage=if(result.status=="ready") "Equipo Pro terminó. Revisa la propuesta antes de aplicarla." else null,
+                    errorMessage=result.error) }
+            } catch(e: CancellationException) { _uiState.update { it.copy(statusMessage="Ejecución Pro detenida; el proyecto no cambió.") }; throw e }
+              catch(e: Exception) { _uiState.update { it.copy(errorMessage=e.localizedMessage ?: "No se pudo ejecutar el equipo Pro.") } }
+            finally { _uiState.update { it.copy(isGenerating=false,isCommitting=false,generationStage=null,streamingRawOutput="") } }
+        }
+    }
+
+    internal fun reviewProProposal() {
+        val app=activeProject() ?: return
+        val run=_proRun.value ?: return
+        launchMutation {
+            require(app.pendingProposal==null) { "Resuelve la propuesta anterior." }
+            val proposal=workflow.approvedProposal(run,app.projectFiles(),app.title)
+            persistApp(app.copy(pendingProposal=proposal.encode(),updatedAtMillis=System.currentTimeMillis(),
+                agentHistory=app.agentHistory+CodeAgentTurn("user",run.instruction)+CodeAgentTurn("assistant",
+                    "Equipo Pro: ${proposal.summary}\nRevisión: ${reviewResult(run.steps[2].output).notes}")),app)
+            val handed=run.copy(status="handed_off",modified=System.currentTimeMillis())
+            runStore.save(previewScope(app.id),handed)
+            _proRun.value=handed
+            _uiState.update { it.copy(workspaceTab=3,statusMessage="Revisa el diff y selecciona cambios. Aún no se modificó el código.") }
+        }
+    }
+
     private data class CodeGeneration(
         val text: String,
         val resolvedModelId: String?,
@@ -828,34 +934,10 @@ class CodeStudioViewModel(
         temperature: Double,
         maxTokens: Int
     ): CodeGeneration {
-        val started = android.os.SystemClock.elapsedRealtime()
-        // Conservative preflight estimate; the provider enforces its real token limits.
-        val estimatedInput = ((systemPrompt.length.toLong() + userPrompt.length) / 3L).coerceAtLeast(1)
-        require(model.contextLength <= 0 || estimatedInput + maxTokens <= model.contextLength) {
-            "El proyecto y el límite de salida no caben aproximadamente en el contexto de ${model.name}. Reduce el límite o elige otro modelo."
+        val result = executor.execute(OrbitModelRequest(model,systemPrompt,userPrompt,temperature,maxTokens)) { partial ->
+            _uiState.update { it.copy(streamingRawOutput = partial) }
         }
-        return if (model.provider == "firebase_ai") {
-            var collected = ""
-            var resolved: String? = null
-            container.geminiAi.streamChat(
-                modelId = model.id, systemPrompt = systemPrompt, history = emptyList(),
-                userMessage = userPrompt, attachedBitmaps = emptyList(), temperature = temperature.toFloat(),
-                maxTokens = maxTokens, onResolvedModel = { resolved = it }
-            ).collect { partial ->
-                collected = partial
-                _uiState.update { it.copy(streamingRawOutput = partial) }
-            }
-            CodeGeneration(collected, resolved, ((systemPrompt.length.toLong() + userPrompt.length + collected.length) / 4L).coerceAtLeast(1), true, null, android.os.SystemClock.elapsedRealtime() - started)
-        } else {
-            val result = container.openRouterClient.chatCompletionWithOptionalTavilyTool(
-                model = model, history = emptyList(), userPrompt = userPrompt, attachedBitmaps = emptyList(),
-                temperature = temperature, maxTokens = maxTokens, allowAutonomousTavilyTool = false,
-                canAffordSearchTokens = { false }, onToolStatus = {}, systemPrompt = systemPrompt,
-                onPartial = { partial -> _uiState.update { it.copy(streamingRawOutput = partial) } }
-            )
-            CodeGeneration(result.content, result.actualModelId, result.totalTokens.toLong().takeIf { it > 0 }, false,
-                result.estimatedCostUsd.takeIf { result.totalTokens > 0 && it.isFinite() }, android.os.SystemClock.elapsedRealtime() - started)
-        }
+        return CodeGeneration(result.text,result.resolvedModelId,result.tokens,result.tokensEstimated,result.costUsd,result.elapsedMillis)
     }
 
     private suspend fun buildCodeStudioSystemPrompt(

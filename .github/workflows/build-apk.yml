@@ -70,7 +70,7 @@ jobs:
       - name: Code Studio regression tests
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest --tests 'com.example.core.local.CodeStudioStorageTest' --tests 'com.example.intelligence.CodeStudioEditorSupportTest' --tests 'com.example.intelligence.CodeStudioProjectTest' --no-daemon --max-workers=2 --console=plain -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"
+          ./gradlew :app:testDebugUnitTest --tests 'com.example.core.local.CodeStudioStorageTest' --tests 'com.example.intelligence.CodeStudioEditorSupportTest' --tests 'com.example.intelligence.CodeStudioProjectTest' --tests 'com.example.intelligence.CodeStudioProTest' --no-daemon --max-workers=2 --console=plain -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"
 
       - name: Build Debug APK
         run: |

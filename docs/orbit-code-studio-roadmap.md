@@ -1,6 +1,6 @@
 # Orbit Code Studio — hoja de ruta de desarrollo
 
-Estado: roadmap condensado. La fase 0 y Code Studio 2.0 tienen implementaciones candidatas; las comprobaciones de aceptación y el despliegue de Firebase siguen siendo requisitos de publicación. La fase 2 no se ha implementado.
+Estado: roadmap condensado. Las tres fases tienen implementaciones candidatas. La fase 0 y Code Studio 2.0 pasaron CI; las comprobaciones de aceptación, nueva CI de Code Studio Pro y despliegue de Firebase siguen siendo requisitos de publicación.
 
 ## Fase 0 — Estabilización y datos
 
@@ -48,6 +48,8 @@ Criterio de salida: modificar un solo archivo sin cambiar los demás; rechazar p
 Criterio de salida: seleccionar un elemento, modificarlo aisladamente y revisar el resultado en varios viewports; cambiar tema sin romper funcionalidad; superar pruebas de aislamiento.
 
 ## Fase 2 — Code Studio Pro (fases originales 4 y 5)
+
+Implementación candidata: [fase 2 unificada](orbit-code-studio-phase-2.md).
 
 ### Módulo A — GitHub y publicación (grandes 7 y 10)
 

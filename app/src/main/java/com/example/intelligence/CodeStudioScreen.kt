@@ -68,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -102,6 +103,11 @@ import com.example.core.local.CodeProjectFiles
 import com.example.core.local.projectFiles
 import com.example.core.network.AiModelDescriptor
 import com.example.customization.LocalOrbitProfile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -123,6 +129,12 @@ fun CodeStudioScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val savedApps by viewModel.savedApps.collectAsStateWithLifecycle()
     val models by viewModel.catalogModels.collectAsStateWithLifecycle()
+    val proRun by viewModel.proRun.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var showGitHub by remember { mutableStateOf(false) }
+    var zipBusy by remember { mutableStateOf(false) }
+    var archiveNotice by remember { mutableStateOf<String?>(null) }
+    var exportPayload by remember { mutableStateOf<ByteArray?>(null) }
 
     val activeApp = remember(savedApps, uiState.selectedAppId) {
         savedApps.firstOrNull { it.id == uiState.selectedAppId }
@@ -161,6 +173,52 @@ fun CodeStudioScreen(
         }
     }
 
+    val zipImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            zipBusy = true
+            try {
+                val snapshot = withContext(Dispatchers.IO) {
+                    val raw = context.contentResolver.openInputStream(uri)?.use { readBounded(it,10_000_000) } ?: error("No se pudo abrir el archivo.")
+                    CodeStudioArchive.read(ByteArrayInputStream(raw),"Proyecto ZIP")
+                }
+                viewModel.importProject(snapshot,"Importación ZIP verificada")
+                archiveNotice = "ZIP leído: ${snapshot.files.size} archivos."
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+              catch (e: Exception) { archiveNotice=e.localizedMessage ?: "No se pudo importar ZIP." }
+            finally { zipBusy=false }
+        }
+    }
+    val zipExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val payload=exportPayload
+        exportPayload=null
+        if (uri!=null && payload!=null) scope.launch {
+            zipBusy=true
+            try {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(payload) } ?: error("No se pudo escribir el ZIP.")
+                }
+                archiveNotice="ZIP exportado."
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+              catch(e: Exception){archiveNotice=e.localizedMessage ?: "No se pudo exportar."}
+            finally{zipBusy=false}
+        }
+    }
+    fun exportZip(pwa: Boolean) {
+        val app=activeApp ?: return
+        if(zipBusy||exportPayload!=null)return
+        scope.launch {
+            zipBusy=true
+            try {
+                val bytes=withContext(Dispatchers.IO) { ByteArrayOutputStream().also { CodeStudioArchive.write(it,app.title,app.projectFiles(),pwa) }.toByteArray() }
+                exportPayload=bytes
+                val slug=app.title.lowercase().replace(Regex("[^a-z0-9]+"),"_").trim('_').ifBlank { "orbit_app" }
+                zipExport.launch(slug + if(pwa) "_pwa.zip" else ".zip")
+            } catch(e: kotlinx.coroutines.CancellationException){throw e}
+              catch(e: Exception){exportPayload=null;archiveNotice=e.localizedMessage ?: "No se pudo preparar ZIP."}
+            finally{zipBusy=false}
+        }
+    }
+
     BackHandler(enabled = activeApp != null) {
         viewModel.closeWorkspaceToMyApps()
     }
@@ -186,7 +244,18 @@ fun CodeStudioScreen(
                 Text("Recuperar proyectos locales antiguos")
             }
         }
+        if (zipBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        archiveNotice?.let { notice ->
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text(notice,modifier=Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
+                TextButton(onClick={archiveNotice=null}){Text("Cerrar")}
+            }
+        }
         if (activeApp == null) {
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                TextButton(onClick={zipImport.launch(arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))},enabled=!zipBusy&&!uiState.isGenerating&&!uiState.isCommitting){Text("Importar ZIP")}
+                TextButton(onClick={showGitHub=true},enabled=!zipBusy&&!uiState.isGenerating&&!uiState.isCommitting){Text("Importar de GitHub")}
+            }
             CodeStudioHomeContent(
                 uiState = uiState,
                 savedApps = savedApps,
@@ -210,6 +279,13 @@ fun CodeStudioScreen(
                 app = activeApp,
                 previewId = viewModel.previewScope(activeApp.id),
                 uiState = uiState,
+                proRun = proRun,
+                loadProModels = viewModel::loadModels,
+                onStartPro = viewModel::startProRun,
+                onRetryPro = viewModel::retryProRun,
+                onReviewPro = viewModel::reviewProProposal,
+                onExportZip = { pwa -> exportZip(pwa) },
+                onGitHub = { showGitHub=true },
                 accent = accent,
                 onBackToMyApps = { viewModel.closeWorkspaceToMyApps() },
                 onSelectTab = viewModel::setWorkspaceTab,
@@ -243,6 +319,9 @@ fun CodeStudioScreen(
         }
     }
 
+    if(showGitHub) {
+        CodeGitHubDialog(activeApp,{ snapshot,description -> viewModel.importProject(snapshot,description) },{showGitHub=false})
+    }
     if (showRecoveryDialog) {
         AlertDialog(
             onDismissRequest = { showRecoveryDialog = false },
@@ -718,6 +797,13 @@ private fun CodeAppWorkspaceContent(
     app: OrbitCodeApp,
     previewId: String,
     uiState: CodeStudioUiState,
+    proRun: CodeWorkflowRun?,
+    loadProModels: suspend () -> List<AiModelDescriptor>,
+    onStartPro: (String,List<String>,List<Int>,Long) -> Unit,
+    onRetryPro: () -> Unit,
+    onReviewPro: () -> Unit,
+    onExportZip: (Boolean) -> Unit,
+    onGitHub: () -> Unit,
     accent: Color,
     onBackToMyApps: () -> Unit,
     onSelectTab: (Int) -> Unit,
@@ -850,6 +936,7 @@ private fun CodeAppWorkspaceContent(
             OrbitFilterChip(selected = uiState.workspaceTab == 3, onClick = { requestTab(3) },
                 label = if (app.pendingProposal != null) "Agente · cambios pendientes" else "Agente", accent = accent)
             OrbitFilterChip(selected = uiState.workspaceTab == 4, onClick = { requestTab(4) }, label = "Code Doctor", accent = accent)
+            OrbitFilterChip(selected = uiState.workspaceTab == 5, onClick = { requestTab(5) }, label = "Pro", accent = accent)
         }
 
         uiState.statusMessage?.let { msg ->
@@ -901,6 +988,7 @@ private fun CodeAppWorkspaceContent(
                 3 -> CodeAgentPanel(app, uiState, !uiState.isGenerating && !uiState.isCommitting, previewId, accent,
                     onContextFile, onHistory, onInstructions, onApplyProposal, onDiscardProposal)
                 4 -> CodeDoctorPanel(app, uiState.consoleErrors, !uiState.isGenerating && !uiState.isCommitting, onIterate)
+                5 -> CodeProPanel(app,uiState,proRun,loadProModels,onStartPro,onRetryPro,onReviewPro,onExportZip,onGitHub)
                 else -> AppVersionsTab(
                     versions = app.versions,
                     currentHtml = app.htmlCode,
@@ -927,6 +1015,7 @@ private fun CodeAppWorkspaceContent(
 
         Spacer(Modifier.height(6.dp))
 
+        if (uiState.workspaceTab != 5) {
         // Bottom persistent Google AI Studio prompt iterator
         Row(
             modifier = Modifier
@@ -990,6 +1079,7 @@ private fun CodeAppWorkspaceContent(
             }
         }
         Spacer(Modifier.height(6.dp))
+        }
     }
 
     if (showRenameDialog) {
