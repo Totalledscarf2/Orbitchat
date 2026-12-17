@@ -42,6 +42,8 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "GeminiAiService"
+private const val PRIMARY_TEXT_MODEL = "gemini-4-hydrogen"
+private const val FALLBACK_TEXT_MODEL = "gemini-3.5-flash-lite"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val IMAGE_TIMEOUT_MS = 60_000L
@@ -86,11 +88,11 @@ class GeminiAiService {
     }
 
     private val defaultPrimaryModel by lazy {
-        buildTextModel("gemini-4-hydrogen", ThinkingLevel.LOW, null)
+        buildTextModel(PRIMARY_TEXT_MODEL, ThinkingLevel.LOW, null)
     }
 
     private val defaultFallbackModel by lazy {
-        buildTextModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, null)
+        buildTextModel(FALLBACK_TEXT_MODEL, ThinkingLevel.MINIMAL, null)
     }
 
     private val imageModel by lazy {
@@ -157,7 +159,7 @@ class GeminiAiService {
     }
 
     fun streamChat(
-        modelId: String = "gemini-4-hydrogen",
+        modelId: String = PRIMARY_TEXT_MODEL,
         systemPrompt: String?,
         history: List<Pair<String, String>>,
         userMessage: String,
@@ -178,7 +180,7 @@ class GeminiAiService {
         if (userApiKey.isNotBlank()) {
             val reply = executeUserKeyGenerateText(
                 apiKey = userApiKey,
-                systemPrompt = orbitModelIdentityPrompt(systemPrompt, modelId),
+                systemPrompt = systemPrompt,
                 history = history,
                 userMessage = composedUserMessage,
                 attachedBitmaps = attachedBitmaps,
@@ -186,7 +188,8 @@ class GeminiAiService {
                 temperature = temperature,
                 maxTokens = maxTokens.coerceAtLeast(512),
                 jsonMode = false,
-                modelIds = listOf(modelId)
+                modelIds = listOf(modelId, FALLBACK_TEXT_MODEL).distinct(),
+                includeOrbitIdentity = true
             )
             emit(reply)
             return@flow
@@ -198,11 +201,11 @@ class GeminiAiService {
             )
         }
 
-        // A chat must not silently impersonate the selected model after a fallback.
-        val primaryLevel = if (modelId == "gemini-3.5-flash-lite") ThinkingLevel.MINIMAL else ThinkingLevel.LOW
-        val model = buildTextModel(modelId, primaryLevel, orbitModelIdentityPrompt(systemPrompt, modelId), temperature, maxTokens.coerceAtLeast(512))
+        val primaryLevel = if (modelId == FALLBACK_TEXT_MODEL) ThinkingLevel.MINIMAL else ThinkingLevel.LOW
+        val primary = buildTextModel(modelId, primaryLevel, orbitModelIdentityPrompt(systemPrompt, modelId), temperature, maxTokens.coerceAtLeast(512))
+        val fallback = buildTextModel(FALLBACK_TEXT_MODEL, ThinkingLevel.MINIMAL, orbitModelIdentityPrompt(systemPrompt, FALLBACK_TEXT_MODEL), temperature, maxTokens.coerceAtLeast(512))
 
-        val fullText = withTimeout(FALLBACK_TIMEOUT_MS) {
+        val fullText = runWithFallback(primary, fallback) { model ->
             val chatHistory = history.map { (role, text) ->
                 content(if (role == "assistant" || role == "model") "model" else "user") {
                     text(text)
@@ -285,8 +288,8 @@ class GeminiAiService {
             systemInstruction = systemPrompt?.takeIf { it.isNotBlank() }?.let { content { text(it) } }
         )
 
-        val primary = makeModel("gemini-4-hydrogen", ThinkingLevel.LOW)
-        val fallback = makeModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+        val primary = makeModel(PRIMARY_TEXT_MODEL, ThinkingLevel.LOW)
+        val fallback = makeModel(FALLBACK_TEXT_MODEL, ThinkingLevel.MINIMAL)
 
         val inputContent = content {
             attachedBitmaps.take(4).forEach { bmp -> image(bmp) }
@@ -356,8 +359,8 @@ class GeminiAiService {
                 "Configura tu Gemini API Key (o las credenciales de Firebase) en el apartado Llaves para usar Gemini."
             )
         }
-        val primary = if (systemPrompt == null) defaultPrimaryModel else buildTextModel("gemini-4-hydrogen", ThinkingLevel.LOW, systemPrompt)
-        val fallback = if (systemPrompt == null) defaultFallbackModel else buildTextModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, systemPrompt)
+        val primary = if (systemPrompt == null) defaultPrimaryModel else buildTextModel(PRIMARY_TEXT_MODEL, ThinkingLevel.LOW, systemPrompt)
+        val fallback = if (systemPrompt == null) defaultFallbackModel else buildTextModel(FALLBACK_TEXT_MODEL, ThinkingLevel.MINIMAL, systemPrompt)
         val result = runWithFallback(primary, fallback) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
@@ -467,7 +470,8 @@ class GeminiAiService {
         temperature: Float,
         maxTokens: Int,
         jsonMode: Boolean,
-        modelIds: List<String> = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+        modelIds: List<String> = listOf(PRIMARY_TEXT_MODEL, FALLBACK_TEXT_MODEL),
+        includeOrbitIdentity: Boolean = false
     ): String = withContext(Dispatchers.IO) {
         var lastError: Throwable? = null
         for (modelName in modelIds) {
@@ -475,7 +479,7 @@ class GeminiAiService {
                 callRestGenerateContent(
                     apiKey = apiKey,
                     modelName = modelName,
-                    systemPrompt = systemPrompt,
+                    systemPrompt = if (includeOrbitIdentity) orbitModelIdentityPrompt(systemPrompt, modelName) else systemPrompt,
                     history = history,
                     userMessage = userMessage,
                     attachedBitmaps = attachedBitmaps,
@@ -487,6 +491,7 @@ class GeminiAiService {
             }
             if (attempt.isSuccess) return@withContext attempt.getOrThrow()
             lastError = attempt.exceptionOrNull()
+            if (lastError is CancellationException) throw lastError
         }
         throw (lastError ?: IllegalStateException("Error al consultar Gemini con tu API Key."))
     }
@@ -561,9 +566,6 @@ class GeminiAiService {
                     put("maxOutputTokens", maxTokens)
                     if (jsonMode) {
                         put("responseMimeType", "application/json")
-                        if (modelName.startsWith("gemini-2.5")) {
-                            put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                        }
                     }
                 }
             )
