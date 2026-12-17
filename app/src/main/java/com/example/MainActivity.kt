@@ -150,6 +150,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        com.example.core.ui.OrbitCompletionNotifications.foreground = true
+    }
+
+    override fun onStop() {
+        com.example.core.ui.OrbitCompletionNotifications.foreground = false
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

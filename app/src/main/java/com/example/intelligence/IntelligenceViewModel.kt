@@ -444,17 +444,35 @@ class IntelligenceViewModel(
         }
     }
 
+    private val _pendingDeletions = MutableStateFlow<Set<String>>(emptySet())
+    val pendingDeletions = _pendingDeletions.asStateFlow()
+    private val deletionJobs = mutableMapOf<String, Job>()
+
     fun deleteConversation(conversationId: String) {
-        viewModelScope.launch {
-            if (currentUserId.isNullOrBlank()) {
-                container.intelligenceStore.deleteConversation(conversationId)
-            } else {
-                container.firestoreRepo.deleteConversation(conversationId)
-            }
-            if (_uiState.value.activeConversationId == conversationId) {
-                _uiState.update { it.copy(activeConversationId = null) }
+        if (_uiState.value.isGenerating || conversationId in _pendingDeletions.value) return
+        _pendingDeletions.update { it + conversationId }
+        if (_uiState.value.activeConversationId == conversationId) startNewConversation()
+        deletionJobs[conversationId] = viewModelScope.launch {
+            try {
+                kotlinx.coroutines.delay(7000)
+                // Once the grace period expires, no longer advertise Undo.
+                deletionJobs.remove(conversationId)
+                if (currentUserId.isNullOrBlank()) container.intelligenceStore.deleteConversation(conversationId)
+                else container.firestoreRepo.deleteConversation(conversationId).getOrThrow()
+                _composerDrafts.update { it - conversationId }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "No se pudo eliminar la conversación.") }
+            } finally {
+                _pendingDeletions.update { it - conversationId }
+                deletionJobs.remove(conversationId)
             }
         }
+    }
+
+    fun undoConversationDeletion(conversationId: String) {
+        deletionJobs.remove(conversationId)?.cancel()
     }
 
     fun duplicateConversation(conversation: IntelligenceConversation) {
@@ -1130,6 +1148,7 @@ class IntelligenceViewModel(
                 )
             }
 
+            if (!temporary) com.example.core.ui.OrbitCompletionNotifications.postIfBackground(container.appContext)
             if (expectedInitialTitle != null && !temporary) {
                 viewModelScope.launch {
                     try {

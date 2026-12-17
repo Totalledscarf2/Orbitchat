@@ -113,7 +113,9 @@ fun IntelligenceScreen(
     val integrationStatus by SecretsConfig.statusFlow.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val profile by viewModel.profileState.collectAsStateWithLifecycle()
-    val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val allConversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val pendingDeletions by viewModel.pendingDeletions.collectAsStateWithLifecycle()
+    val conversations = remember(allConversations, pendingDeletions) { allConversations.filterNot { it.id in pendingDeletions } }
     val messages by viewModel.activeMessages.collectAsStateWithLifecycle()
     val models by viewModel.catalogModels.collectAsStateWithLifecycle()
     val searchLogs by viewModel.searchLogs.collectAsStateWithLifecycle()
@@ -220,6 +222,8 @@ fun IntelligenceScreen(
                 onOpenCodeMode = { activeMode = IntelligenceMode.CODE_STUDIO },
                 onOpenLabMode = { activeMode = IntelligenceMode.LAB },
                 onClearError = { viewModel.clearError() },
+                pendingDeletionIds = pendingDeletions,
+                onUndoDeletion = viewModel::undoConversationDeletion,
                 modifier = modifier
             )
         }
@@ -478,6 +482,8 @@ fun IntelligenceScreen(
                     onRenameConversation = viewModel::renameConversation,
                     onTogglePinConversation = viewModel::togglePinConversation,
                     onDeleteConversation = viewModel::deleteConversation,
+                    pendingDeletionIds = pendingDeletions,
+                    onUndoDeletion = viewModel::undoConversationDeletion,
                     accent = accent,
                     modifier = Modifier.weight(1f)
                 )
@@ -498,6 +504,8 @@ fun IntelligenceScreen(
             onTogglePin = viewModel::togglePinConversation,
             onDelete = viewModel::deleteConversation,
             onDuplicate = { conv -> viewModel.duplicateConversation(conv); showFocusedHistoryDialog = false },
+            pendingDeletionIds = pendingDeletions,
+            onUndoDeletion = viewModel::undoConversationDeletion,
             onNewChat = { viewModel.startNewConversation() },
             onDismiss = { showFocusedHistoryDialog = false }
         )
@@ -1135,6 +1143,8 @@ private fun HistoryAndTokensTab(
     onRenameConversation: (String, String) -> Unit,
     onTogglePinConversation: (com.example.core.firebase.IntelligenceConversation) -> Unit,
     onDeleteConversation: (String) -> Unit,
+    pendingDeletionIds: Set<String> = emptySet(),
+    onUndoDeletion: (String) -> Unit = {},
     accent: androidx.compose.ui.graphics.Color,
     modifier: Modifier = Modifier
 ) {
@@ -1159,6 +1169,7 @@ private fun HistoryAndTokensTab(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 16.dp)
     ) {
+        if (pendingDeletionIds.isNotEmpty()) item { ConversationUndoBanner(pendingDeletionIds, onUndoDeletion) }
         item {
             OrbitPanel(accentColor = accent) {
                 Text("Saldo de tokens de búsqueda Tavily", style = MaterialTheme.typography.labelSmall, color = accent)

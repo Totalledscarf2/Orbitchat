@@ -168,7 +168,9 @@ fun FocusedChatWorkspace(
     modifier: Modifier = Modifier,
     onTemporaryChat: () -> Unit = {},
     onTitleSettings: () -> Unit = {},
-    onBranchMessage: (String) -> Unit = {}
+    onBranchMessage: (String) -> Unit = {},
+    pendingDeletionIds: Set<String> = emptySet(),
+    onUndoDeletion: (String) -> Unit = {}
 ) {
     val aes = LocalOrbitAesthetic.current
     val g = LocalOrbitProfile.current.global
@@ -195,6 +197,8 @@ fun FocusedChatWorkspace(
             .padding(horizontal = sidePad)
     ) {
         Spacer(Modifier.height(6.dp))
+
+        ConversationUndoBanner(pendingDeletionIds, onUndoDeletion)
 
         // Slim aesthetic header bar — keeps focus on conversation & aesthetic atmosphere
         FocusedChatHeader(
@@ -1532,7 +1536,9 @@ fun FocusedChatHistoryDialog(
     onDelete: (String) -> Unit,
     onNewChat: () -> Unit,
     onDismiss: () -> Unit,
-    onDuplicate: (IntelligenceConversation) -> Unit = {}
+    onDuplicate: (IntelligenceConversation) -> Unit = {},
+    pendingDeletionIds: Set<String> = emptySet(),
+    onUndoDeletion: (String) -> Unit = {}
 ) {
     val aes = LocalOrbitAesthetic.current
     val c = aes.colors
@@ -1564,6 +1570,7 @@ fun FocusedChatHistoryDialog(
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
+                ConversationUndoBanner(pendingDeletionIds, onUndoDeletion)
                 OrbitActionButton(
                     text = "Nueva conversación limpia",
                     icon = Icons.Default.Add,
@@ -1779,5 +1786,15 @@ fun FocusedChatHistoryDialog(
                 }
             }
         )
+    }
+}
+
+@Composable
+internal fun ConversationUndoBanner(pendingIds: Set<String>, onUndo: (String) -> Unit) {
+    AnimatedVisibility(visible = pendingIds.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Conversación eliminada", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+            TextButton(onClick = { pendingIds.forEach(onUndo) }) { Text("Deshacer") }
+        }
     }
 }
