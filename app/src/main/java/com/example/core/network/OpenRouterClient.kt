@@ -80,8 +80,8 @@ class OpenRouterClient(
                 val arch = obj.optJSONObject("architecture")
                 val modality = arch?.optString("modality", "text->text") ?: "text->text"
                 val inputModalities = arch?.optJSONArray("input_modalities")
-                var hasVision = modality.contains("image", ignoreCase = true)
-                var hasFiles = modality.contains("file", ignoreCase = true)
+                var hasVision = modality.substringBefore("->").contains("image", ignoreCase = true)
+                var hasFiles = modality.substringBefore("->").contains("file", ignoreCase = true)
                 if (inputModalities != null) {
                     for (m in 0 until inputModalities.length()) {
                         val mod = inputModalities.optString(m, "")

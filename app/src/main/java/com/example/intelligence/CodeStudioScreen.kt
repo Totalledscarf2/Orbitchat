@@ -71,6 +71,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -494,6 +495,7 @@ private fun CodeStudioHomeContent(
                         style = MaterialTheme.typography.labelSmall,
                         color = accent
                     )
+                    CodeStudioGenerationClock()
                     if (uiState.streamingRawOutput.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -849,6 +851,7 @@ private fun CodeAppWorkspaceContent(
                 color = accent,
                 modifier = Modifier.padding(top = 3.dp)
             )
+            CodeStudioGenerationClock()
             if (uiState.streamingRawOutput.isNotBlank()) Text(uiState.streamingRawOutput.takeLast(400), maxLines = 4, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = c.textSecondary)
             TextButton(onClick = onStopGeneration, enabled = !uiState.isCommitting) { Text(if (uiState.isCommitting) "Guardando..." else "Detener generación") }
         }
@@ -1104,7 +1107,13 @@ private fun CodeInspectorAndEditorTab(
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("index.html", style = MaterialTheme.typography.labelMedium, color = accent)
+            Text("index.html · HTML / CSS / JS", style = MaterialTheme.typography.labelMedium, color = accent)
+            if (draft.text != htmlCode) Text("● Sin guardar", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+            TextButton(onClick = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Ruta", "index.html"))
+                Toast.makeText(context, "Ruta copiada", Toast.LENGTH_SHORT).show()
+            }) { Text("Copiar ruta") }
             TextButton(onClick = {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("ORBIT App HTML", draft.text))
@@ -1271,4 +1280,17 @@ private fun CodeStudioGenerationSettingsDialog(
         confirmButton = { TextButton(onClick = { if (valid) onApply(temperature!!, tokens!!, inherit) }, enabled = valid) { Text("Guardar") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
+}
+
+@Composable
+private fun CodeStudioGenerationClock() {
+    val started = remember { android.os.SystemClock.elapsedRealtime() }
+    var elapsed by remember { mutableStateOf(0L) }
+    LaunchedEffect(started) {
+        while (true) {
+            elapsed = (android.os.SystemClock.elapsedRealtime() - started) / 1000
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    Text("Tiempo: " + String.format(java.util.Locale.US, "%02d:%02d", elapsed / 60, elapsed % 60), style = MaterialTheme.typography.labelSmall)
 }

@@ -210,6 +210,14 @@ fun ColorTokenRow(
     label: String,
     hex: String,
     onSelected: (String) -> Unit
+) = ColorTokenRow(label, hex, null, onSelected)
+
+@Composable
+fun ColorTokenRow(
+    label: String,
+    hex: String,
+    resetHex: String?,
+    onSelected: (String) -> Unit
 ) {
     val c = LocalOrbitAesthetic.current.colors
     var showPicker by remember { mutableStateOf(false) }
@@ -226,6 +234,9 @@ fun ColorTokenRow(
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = c.textPrimary, modifier = Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (resetHex != null && !hex.equals(resetHex, ignoreCase = true)) {
+                androidx.compose.material3.TextButton(onClick = { onSelected(resetHex) }) { Text("Restablecer", style = MaterialTheme.typography.labelSmall) }
+            }
             Text(hex.uppercase(), style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
             Box(
                 modifier = Modifier

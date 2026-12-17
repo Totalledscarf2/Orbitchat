@@ -177,11 +177,15 @@ fun FocusedChatWorkspace(
     val listState = rememberLazyListState()
     val sidePad = g.screenPaddingDp.coerceIn(10, 24).dp
 
-    LaunchedEffect(messages.size, uiState.streamingText.length, uiState.isGenerating) {
+    // Do not restart an animated scroll for every streamed token or pull readers away from history.
+    LaunchedEffect(uiState.activeConversationId) {
         val total = messages.size + if (uiState.isGenerating) 1 else 0
-        if (total > 0) {
-            listState.animateScrollToItem(total.coerceAtLeast(1) - 1)
-        }
+        if (total > 0) listState.scrollToItem(total - 1)
+    }
+    LaunchedEffect(messages.size, uiState.isGenerating) {
+        val total = messages.size + if (uiState.isGenerating) 1 else 0
+        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        if (total > 0 && lastVisible >= total - 2) listState.animateScrollToItem(total - 1)
     }
 
     Column(
@@ -289,6 +293,14 @@ fun FocusedChatWorkspace(
                     onRegenerate = onRegenerateLast,
                     onEditPrompt = { onBranchMessage(msg.id) }
                 )
+                if (msg.role == "assistant" && msg.modelId.isNotBlank()) {
+                    Text(
+                        msg.modelId,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textSecondary,
+                        modifier = Modifier.padding(start = 8.dp, top = 2.dp)
+                    )
+                }
             }
 
             if (uiState.isGenerating) {
@@ -1519,7 +1531,8 @@ fun FocusedChatHistoryDialog(
     onTogglePin: (IntelligenceConversation) -> Unit,
     onDelete: (String) -> Unit,
     onNewChat: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onDuplicate: (IntelligenceConversation) -> Unit = {}
 ) {
     val aes = LocalOrbitAesthetic.current
     val c = aes.colors
@@ -1681,6 +1694,7 @@ fun FocusedChatHistoryDialog(
                                             tint = c.textSecondary
                                         )
                                     }
+                                    TextButton(onClick = { onDuplicate(conv) }) { Text("Duplicar", style = MaterialTheme.typography.labelSmall) }
                                     IconButton(
                                         onClick = { deletingConv = conv },
                                         modifier = Modifier.minimumInteractiveComponentSize()

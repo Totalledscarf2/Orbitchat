@@ -128,7 +128,9 @@ fun IntelligenceScreen(
     var showFocusedHistoryDialog by remember { mutableStateOf(false) }
     var showSmartMemoryDialog by remember { mutableStateOf(false) }
     var smartMemoryInitialTab by remember { mutableIntStateOf(0) }
-    var composerText by rememberSaveable { mutableStateOf("") }
+    val composerDrafts by viewModel.composerDrafts.collectAsStateWithLifecycle()
+    val composerText = composerDrafts[uiState.activeConversationId.orEmpty()].orEmpty()
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     BackHandler(enabled = activeMode != IntelligenceMode.FOCUSED_CHAT) {
         activeTab = 0
@@ -185,7 +187,7 @@ fun IntelligenceScreen(
                 smartMemoryCount = smartMemories.size,
                 smartMemoryConfig = smartMemoryConfig,
                 composerText = composerText,
-                onComposerChange = { composerText = it },
+                onComposerChange = viewModel::updateComposerDraft,
                 onAttachImage = {
                     photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
@@ -196,7 +198,8 @@ fun IntelligenceScreen(
                 onRemoveDocument = { viewModel.removeDocumentAttachment(it) },
                 onSend = {
                     val toSend = composerText
-                    composerText = ""
+                    viewModel.updateComposerDraft("")
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                     viewModel.sendMessage(toSend)
                 },
                 onStopGeneration = { viewModel.stopGeneration() },
@@ -206,7 +209,7 @@ fun IntelligenceScreen(
                 onNewChat = { viewModel.startNewConversation() },
                 onTemporaryChat = viewModel::startTemporaryConversation,
                 onTitleSettings = { showTitleSettings = true },
-                onBranchMessage = { id -> viewModel.branchFromMessage(id) { composerText = it } },
+                onBranchMessage = { id -> viewModel.branchFromMessage(id) { viewModel.updateComposerDraft(it) } },
                 onOpenHistory = { showFocusedHistoryDialog = true },
                 onOpenAtelier = onOpenAtelier,
                 onOpenMemoryAndPrompt = {
@@ -418,7 +421,7 @@ fun IntelligenceScreen(
                     settings = settings,
                     messages = messages,
                     composerText = composerText,
-                    onComposerChange = { composerText = it },
+                    onComposerChange = viewModel::updateComposerDraft,
                     onAttachImage = {
                         photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
@@ -429,7 +432,8 @@ fun IntelligenceScreen(
                     onRemoveDocument = { viewModel.removeDocumentAttachment(it) },
                     onSend = {
                         val toSend = composerText
-                        composerText = ""
+                        viewModel.updateComposerDraft("")
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                         viewModel.sendMessage(toSend)
                     },
                     onStopGeneration = { viewModel.stopGeneration() },
@@ -493,6 +497,7 @@ fun IntelligenceScreen(
             onRename = viewModel::renameConversation,
             onTogglePin = viewModel::togglePinConversation,
             onDelete = viewModel::deleteConversation,
+            onDuplicate = { conv -> viewModel.duplicateConversation(conv); showFocusedHistoryDialog = false },
             onNewChat = { viewModel.startNewConversation() },
             onDismiss = { showFocusedHistoryDialog = false }
         )

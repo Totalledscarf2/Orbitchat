@@ -109,18 +109,18 @@ fun VisualGlobalTab(
                     Text("Modo base oscuro", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
                     Switch(checked = g.isDark, onCheckedChange = { v -> viewModel.updateGlobal { it.copy(isDark = v) } })
                 }
-                ColorTokenRow("Color principal (Primary)", g.primaryHex) { hex -> viewModel.updateGlobal { it.copy(primaryHex = hex) } }
-                ColorTokenRow("Texto sobre principal", g.onPrimaryHex) { hex -> viewModel.updateGlobal { it.copy(onPrimaryHex = hex) } }
-                ColorTokenRow("Color secundario", g.secondaryHex) { hex -> viewModel.updateGlobal { it.copy(secondaryHex = hex) } }
-                ColorTokenRow("Color terciario / acento", g.tertiaryHex) { hex -> viewModel.updateGlobal { it.copy(tertiaryHex = hex) } }
-                ColorTokenRow("Fondo principal", g.backgroundHex) { hex -> viewModel.updateGlobal { it.copy(backgroundHex = hex) } }
-                ColorTokenRow("Fondo secundario", g.backgroundSecondaryHex) { hex -> viewModel.updateGlobal { it.copy(backgroundSecondaryHex = hex) } }
-                ColorTokenRow("Superficie de tarjetas", g.surfaceHex) { hex -> viewModel.updateGlobal { it.copy(surfaceHex = hex) } }
-                ColorTokenRow("Superficie elevada", g.surfaceElevatedHex) { hex -> viewModel.updateGlobal { it.copy(surfaceElevatedHex = hex) } }
-                ColorTokenRow("Texto principal", g.textPrimaryHex) { hex -> viewModel.updateGlobal { it.copy(textPrimaryHex = hex) } }
-                ColorTokenRow("Texto secundario", g.textSecondaryHex) { hex -> viewModel.updateGlobal { it.copy(textSecondaryHex = hex) } }
-                ColorTokenRow("Color de bordes", g.borderHex) { hex -> viewModel.updateGlobal { it.copy(borderHex = hex) } }
-                ColorTokenRow("Color de iluminación / glow", g.glowHex) { hex -> viewModel.updateGlobal { it.copy(glowHex = hex) } }
+                ColorTokenRow("Color principal (Primary)", g.primaryHex, OrbitPresetProfiles.cosmicGlass.global.primaryHex) { hex -> viewModel.updateGlobal { it.copy(primaryHex = hex) } }
+                ColorTokenRow("Texto sobre principal", g.onPrimaryHex, OrbitPresetProfiles.cosmicGlass.global.onPrimaryHex) { hex -> viewModel.updateGlobal { it.copy(onPrimaryHex = hex) } }
+                ColorTokenRow("Color secundario", g.secondaryHex, OrbitPresetProfiles.cosmicGlass.global.secondaryHex) { hex -> viewModel.updateGlobal { it.copy(secondaryHex = hex) } }
+                ColorTokenRow("Color terciario / acento", g.tertiaryHex, OrbitPresetProfiles.cosmicGlass.global.tertiaryHex) { hex -> viewModel.updateGlobal { it.copy(tertiaryHex = hex) } }
+                ColorTokenRow("Fondo principal", g.backgroundHex, OrbitPresetProfiles.cosmicGlass.global.backgroundHex) { hex -> viewModel.updateGlobal { it.copy(backgroundHex = hex) } }
+                ColorTokenRow("Fondo secundario", g.backgroundSecondaryHex, OrbitPresetProfiles.cosmicGlass.global.backgroundSecondaryHex) { hex -> viewModel.updateGlobal { it.copy(backgroundSecondaryHex = hex) } }
+                ColorTokenRow("Superficie de tarjetas", g.surfaceHex, OrbitPresetProfiles.cosmicGlass.global.surfaceHex) { hex -> viewModel.updateGlobal { it.copy(surfaceHex = hex) } }
+                ColorTokenRow("Superficie elevada", g.surfaceElevatedHex, OrbitPresetProfiles.cosmicGlass.global.surfaceElevatedHex) { hex -> viewModel.updateGlobal { it.copy(surfaceElevatedHex = hex) } }
+                ColorTokenRow("Texto principal", g.textPrimaryHex, OrbitPresetProfiles.cosmicGlass.global.textPrimaryHex) { hex -> viewModel.updateGlobal { it.copy(textPrimaryHex = hex) } }
+                ColorTokenRow("Texto secundario", g.textSecondaryHex, OrbitPresetProfiles.cosmicGlass.global.textSecondaryHex) { hex -> viewModel.updateGlobal { it.copy(textSecondaryHex = hex) } }
+                ColorTokenRow("Color de bordes", g.borderHex, OrbitPresetProfiles.cosmicGlass.global.borderHex) { hex -> viewModel.updateGlobal { it.copy(borderHex = hex) } }
+                ColorTokenRow("Color de iluminación / glow", g.glowHex, OrbitPresetProfiles.cosmicGlass.global.glowHex) { hex -> viewModel.updateGlobal { it.copy(glowHex = hex) } }
 
                 Spacer(Modifier.height(10.dp))
                 GradientEditorSection("Gradiente de fondo", g.backgroundGradient) { spec ->

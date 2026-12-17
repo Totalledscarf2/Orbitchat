@@ -235,12 +235,22 @@ private fun OrbitEcosystemApp(
         } ?: activeProfile
     }
 
+    val navigationPrefs = remember(scopeKey) { container.appContext.getSharedPreferences("orbit_navigation", android.content.Context.MODE_PRIVATE) }
+    val sectionRoutes = remember { setOf(ROUTE_HOME, ROUTE_INTELLIGENCE, ROUTE_ATELIER, ROUTE_WALLPAPERS, ROUTE_POSTERS, ROUTE_MUSIC, ROUTE_RADIO, ROUTE_SINGULUS, ROUTE_KEYS, ROUTE_CUSTOMIZATION, ROUTE_ACCOUNT) }
+    val initialRoute = remember(scopeKey) { navigationPrefs.getString(scopeKey, ROUTE_HOME)?.takeIf { it in sectionRoutes } ?: ROUTE_HOME }
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_HOME
     val appScope = rememberCoroutineScope()
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    LaunchedEffect(backStackEntry, scopeKey) {
+        val route = backStackEntry?.destination?.route
+        if (route != null && route in sectionRoutes) navigationPrefs.edit().putString(scopeKey, route).apply()
+    }
 
     fun navigateToRoute(route: String) {
+        if (route == currentRoute) return
+        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -373,7 +383,11 @@ private fun OrbitEcosystemApp(
 
                         NavHost(
                             navController = navController,
-                            startDestination = ROUTE_HOME,
+                            startDestination = initialRoute,
+                            enterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) },
+                            exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
+                            popEnterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) },
+                            popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         ) {
                             composable(ROUTE_HOME) {
