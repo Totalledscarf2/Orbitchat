@@ -67,7 +67,9 @@ service cloud.firestore {
              data.searchMode in ['none', 'busca', 'exhaustivo', 'investigacion', 'auto'] &&
              data.searchTokensSpent is int && data.searchTokensSpent >= 0 && data.searchTokensSpent <= 12 &&
              data.sourcesJson is string && data.sourcesJson.size() <= 20000 &&
-             data.hasAttachment is bool;
+             data.hasAttachment is bool &&
+             (!('usageTokens' in data) || (data.usageTokens is int && data.usageTokens >= 0)) &&
+             (!('usageCostUsd' in data) || (data.usageCostUsd is number && data.usageCostUsd >= 0));
     }
 
     function isValidSearchLog(data) {
@@ -115,6 +117,7 @@ service cloud.firestore {
              data.facialFeatures is string && data.facialFeatures.size() <= 300 &&
              data.expression is string && data.expression.size() <= 200 &&
              data.portraitBase64 is string && data.portraitBase64.size() <= 450000 &&
+             (!('openRouterModelId' in data) || (data.openRouterModelId is string && data.openRouterModelId.size() <= 180)) &&
              data.favorite is bool;
     }
 
@@ -274,7 +277,7 @@ service cloud.firestore {
                            isValidId(messageId) &&
                            incoming().userId == request.auth.uid &&
                            incoming().keys().hasAll(['userId', 'role', 'content', 'modelId', 'searchMode', 'searchTokensSpent', 'sourcesJson', 'hasAttachment', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['userId', 'role', 'content', 'modelId', 'searchMode', 'searchTokensSpent', 'sourcesJson', 'hasAttachment', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'role', 'content', 'modelId', 'searchMode', 'searchTokensSpent', 'sourcesJson', 'hasAttachment', 'usageTokens', 'usageCostUsd', 'createdAt', 'updatedAt']) &&
                            isValidTimestamp(incoming().createdAt) &&
                            isValidTimestamp(incoming().updatedAt) &&
                            isValidMessage(incoming());
@@ -337,7 +340,7 @@ service cloud.firestore {
                          isValidId(identityId) &&
                          incoming().userId == request.auth.uid &&
                          incoming().keys().hasAll(['userId', 'name', 'archetype', 'bio', 'backstory', 'traits', 'temperament', 'humorStyle', 'values', 'interests', 'communicationStyle', 'vocabularyStyle', 'language', 'goals', 'relationships', 'boundaries', 'appearanceDescription', 'clothingStyle', 'hairStyle', 'facialFeatures', 'expression', 'portraitBase64', 'favorite', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'name', 'archetype', 'bio', 'backstory', 'traits', 'temperament', 'humorStyle', 'values', 'interests', 'communicationStyle', 'vocabularyStyle', 'language', 'goals', 'relationships', 'boundaries', 'appearanceDescription', 'clothingStyle', 'hairStyle', 'facialFeatures', 'expression', 'portraitBase64', 'favorite', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'archetype', 'bio', 'backstory', 'traits', 'temperament', 'humorStyle', 'values', 'interests', 'communicationStyle', 'vocabularyStyle', 'language', 'goals', 'relationships', 'boundaries', 'appearanceDescription', 'clothingStyle', 'hairStyle', 'facialFeatures', 'expression', 'portraitBase64', 'openRouterModelId', 'favorite', 'createdAt', 'updatedAt']) &&
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTimestamp(incoming().updatedAt) &&
                          isValidSingulusIdentity(incoming());
@@ -349,7 +352,7 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          isValidTimestamp(incoming().updatedAt) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'archetype', 'bio', 'backstory', 'traits', 'temperament', 'humorStyle', 'values', 'interests', 'communicationStyle', 'vocabularyStyle', 'language', 'goals', 'relationships', 'boundaries', 'appearanceDescription', 'clothingStyle', 'hairStyle', 'facialFeatures', 'expression', 'portraitBase64', 'favorite', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'archetype', 'bio', 'backstory', 'traits', 'temperament', 'humorStyle', 'values', 'interests', 'communicationStyle', 'vocabularyStyle', 'language', 'goals', 'relationships', 'boundaries', 'appearanceDescription', 'clothingStyle', 'hairStyle', 'facialFeatures', 'expression', 'portraitBase64', 'openRouterModelId', 'favorite', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(identityId);
 

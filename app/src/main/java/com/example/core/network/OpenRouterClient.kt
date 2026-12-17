@@ -455,6 +455,9 @@ class OpenRouterClient(
             val content = msgObj?.optString("content", "")?.takeIf { it != "null" } ?: ""
             return RawCompletion(content, msgObj, promptTok, compTok, json.optString("model", "").takeIf { it.isNotBlank() })
         }
+        } catch (e: Exception) {
+            context.ensureActive()
+            throw e
         } finally {
             handler.dispose()
             cancellation.complete()

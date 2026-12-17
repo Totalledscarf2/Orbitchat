@@ -279,7 +279,9 @@ class IntelligenceViewModel(
         }
     }
 
-    suspend fun loadChatModels() = builtInGeminiModels + container.openRouterClient.fetchLiveModels()
+    suspend fun loadChatModels(): List<AiModelDescriptor> = try {
+        builtInGeminiModels + container.openRouterClient.fetchLiveModels()
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { catalogModels.value }
 
     fun selectModelId(id: String) {
         viewModelScope.launch {
@@ -534,11 +536,7 @@ class IntelligenceViewModel(
         }
 
         val (explicitMode, cleanQuery) = detectCommandPreview(lastUserMsg.content)
-        val historyWithoutTail = if (lastAssistantToReplace != null) {
-            messages.dropLast(1).takeLast(12).map { it.role to it.content }
-        } else {
-            messages.takeLast(12).map { it.role to it.content }
-        }
+        val historyWithoutTail = messages.take(messages.indexOfLast { it.id == lastUserMsg.id }.coerceAtLeast(0)).takeLast(12).map { it.role to it.content }
 
         generationJob?.cancel()
         generationJob = viewModelScope.launch {
@@ -817,7 +815,7 @@ class IntelligenceViewModel(
                 }
 
                 // Capture history before persisting the new user turn, to avoid duplicate prompts.
-                val historyPairs = (if (state.temporaryChat) temporaryMessages.value else activeMessages.value).takeLast(12).map { it.role to it.content }
+                val historyPairs = (if (state.temporaryChat) temporaryMessages.value else if (state.activeConversationId == null) emptyList() else activeMessages.value).takeLast(12).map { it.role to it.content }
                 // Persist user message immediately
                 if (state.temporaryChat) {
                     addTemporaryMessage("user", displayMessage, model.id)

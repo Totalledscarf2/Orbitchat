@@ -29,6 +29,7 @@ fun OrbitModelPicker(
     var open by remember { mutableStateOf(dialogOnly) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("Todos") }
+    var capability by remember { mutableStateOf("Cualquiera") }
     var models by remember { mutableStateOf(emptyList<AiModelDescriptor>()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -55,13 +56,19 @@ fun OrbitModelPicker(
                 Row { listOf("Todos", "Favoritos", "Recientes").forEach { tab ->
                     TextButton(onClick = { filter = tab }) { Text(if (filter == tab) "• $tab" else tab) }
                 } }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    listOf("Cualquiera", "Visión", "Herramientas").forEach { option ->
+                        TextButton(onClick = { capability = option }) { Text(if (capability == option) "• $option" else option, style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error); TextButton(onClick = { retry++ }) { Text("Reintentar") } }
                 val matches = models.filter { m ->
                     val output = m.modalityLabel.substringAfter("->", "")
                     (if (textOnly) output.contains("text", true) else output.contains("text", true) || output.contains("image", true)) &&
                     query.trim().split(Regex("\\s+")).all { m.name.contains(it, true) || m.id.contains(it, true) } &&
-                    (filter != "Favoritos" || m.id in favorites) && (filter != "Recientes" || m.id in recent)
+                    (filter != "Favoritos" || m.id in favorites) && (filter != "Recientes" || m.id in recent) &&
+                    (capability != "Visión" || m.supportsVision) && (capability != "Herramientas" || m.supportsTools)
                 }.sortedWith(compareBy<AiModelDescriptor> { if (filter == "Recientes") recent.indexOf(it.id) else if (it.id in favorites) 0 else 1 }.thenBy { it.name.lowercase() })
                 if (!loading && matches.isEmpty() && error == null) Text("No hay modelos coincidentes.")
                 LazyColumn(Modifier.fillMaxWidth().height(320.dp)) {
