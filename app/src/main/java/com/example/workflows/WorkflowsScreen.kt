@@ -48,6 +48,7 @@ internal fun WorkflowsScreen(owner: String, onBack: () -> Unit, modifier: Modifi
     var job by remember { mutableStateOf<Job?>(null) }
     var working by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
+    var night by remember { mutableStateOf(false) }
     var credentials by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf<String?>(null) }
     var editor by remember { mutableStateOf<Node?>(null) }
@@ -127,12 +128,20 @@ internal fun WorkflowsScreen(owner: String, onBack: () -> Unit, modifier: Modifi
         try { drafts = dao.drafts(owner) } catch (e: CancellationException) { throw e }
         catch (_: Exception) { notice = "No se pudieron cargar los flujos guardados." }
     }
+    if (night) {
+        NightWorkflowsScreen(owner, graph, request, onBack = { night = false }, onRestore = { restored ->
+            id = UUID.randomUUID().toString(); graph = restored; results = emptyMap(); folded = emptySet()
+            notice = "Revisión restaurada como borrador nuevo."; night = false
+        }, modifier = modifier)
+        return
+    }
     BackHandler(working) { job?.cancel() }
 
     Column(modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         TextButton(onClick = onBack, enabled = !working) { Text("Volver a Intelligence") }
         Text("Orbit Workflows", style = MaterialTheme.typography.headlineMedium)
+        OutlinedButton(enabled = !working, onClick = { night = true }) { Text("Turno nocturno y versiones") }
         Text("Primero elige quién diseña el plan. Después, qué modelo hace cada actividad.")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             WorkspaceEnv.values().forEach { option ->
