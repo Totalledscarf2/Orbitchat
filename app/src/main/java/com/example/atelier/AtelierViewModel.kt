@@ -608,7 +608,7 @@ class AtelierViewModel(
                         appendLine("Fuentes reales recuperadas por Tavily (Aesthetics Wiki / web):")
                         appendLine(lookup.webContext)
                     }
-                    if (references.isNotEmpty()) {
+                    if (_uiState.value.referenceImages.isNotEmpty()) {
                         appendLine("El usuario adjuntó imágenes de referencia visual; analiza su composición, materiales, colores, tipografía, iluminación y jerarquía.")
                     }
                     appendLine("Distingue claramente entre información histórica documentada ('documentedOrigins') e interpretación creativa para una app móvil ('aiCreativeInterpretation').")
