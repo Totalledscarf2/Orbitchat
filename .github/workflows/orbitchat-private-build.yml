@@ -1,0 +1,48 @@
+name: Orbitchat · reproducible private build
+
+on:
+  push:
+    branches: [build/orbitchat-1.1.0]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Assemble release without signing or credentials
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease -PorbitUnsignedRc=true --no-daemon --max-workers=2 --console=plain -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"
+      - name: Verify metadata and stage the private build
+        run: |
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          tools="$(dirname "$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -1)")"
+          "$tools/aapt2" dump badging "$apk" > /tmp/orbitchat-badging.txt
+          grep -F "package: name='com.aistudio.orbit.vqrkzm' versionCode='7' versionName='1.1.0'" /tmp/orbitchat-badging.txt
+          grep -F "application-label:'Orbitchat'" /tmp/orbitchat-badging.txt
+          unzip -tq "$apk"
+          if "$tools/apksigner" verify "$apk"; then
+            echo "::error::The build must remain unsigned."
+            exit 1
+          fi
+          install -D "$apk" dist/Orbitchat-1.1.0-unsigned.apk
+          (
+            cd dist
+            sha256sum Orbitchat-1.1.0-unsigned.apk > SHA256SUMS.txt
+            printf '%s\n' "Application feature baseline: d005e84aa1abfa004dd9c8fc2a68f30c702286eb" "Build workflow: $GITHUB_SHA" "Unsigned build for verification and signing. Not installable as delivered." > BUILD.txt
+          )
+      - name: Save unsigned build privately in GitHub Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: Orbitchat-1.1.0-unsigned
+          path: dist/
+          if-no-files-found: error
