@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.atelier.AtelierCollection
 import com.example.atelier.AtelierCreativeDraft
 import com.example.atelier.AestheticPackage
 import com.example.core.firebase.IntelligenceConversation
@@ -81,6 +82,17 @@ class AtelierLocalStore(private val context: Context) {
             }
             Uri.fromFile(file).toString()
         }.getOrNull()
+    }
+
+    suspend fun loadAtelierCollection(owner: String?): AtelierCollection =
+        AtelierCollection.decode(appContext.atelierDataStore.data.first()[
+            stringPreferencesKey("collection_" + (owner ?: "guest"))
+        ].orEmpty())
+
+    suspend fun saveAtelierCollection(owner: String?, collection: AtelierCollection) {
+        appContext.atelierDataStore.edit {
+            it[stringPreferencesKey("collection_" + (owner ?: "guest"))] = collection.encode()
+        }
     }
 
     private fun creativeKey(owner: String?) = stringPreferencesKey(
@@ -567,4 +579,5 @@ class IntelligenceLocalStore(context: Context) {
         put("hasAttachment", m.hasAttachment)
     }
 }
+
 

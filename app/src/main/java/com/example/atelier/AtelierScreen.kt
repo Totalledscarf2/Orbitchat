@@ -96,6 +96,7 @@ fun AtelierScreen(
     onCreatePosterForAesthetic: (AestheticPackage) -> Unit = {},
     onOpenCustomization: () -> Unit = {},
     onOpenTransformation: (AestheticPackage) -> Unit,
+    onOpenCodeStudio: (AestheticPackage) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val aes = LocalOrbitAesthetic.current
@@ -162,7 +163,8 @@ fun AtelierScreen(
                 0 to "Explorar",
                 1 to "Investigar",
                 2 to "Crear",
-                3 to "Mi Atelier (${savedPackages.size})"
+                3 to "Mi Atelier (${savedPackages.size})",
+                4 to "Empire"
             ).forEach { (idx, label) ->
                 OrbitFilterChip(
                     selected = activeTab == idx,
@@ -262,6 +264,12 @@ fun AtelierScreen(
                 onJumpToHomePreview = onJumpToHomePreview,
                 onApplied = { onApplyAestheticToSystem?.invoke(it) },
                 modifier = Modifier.weight(1f)
+            )
+            4 -> AtelierEmpireStudio(
+                vm = viewModel, saved = savedPackages,
+                onPreview = { viewModel.startPreview(it); onJumpToHomePreview() },
+                onWallpaper = onGenerateWallpaperForAesthetic, onPoster = onCreatePosterForAesthetic,
+                onCodeStudio = onOpenCodeStudio, modifier = Modifier.weight(1f)
             )
             3 -> MyAtelierTab(
                 savedPackages = savedPackages,
@@ -1141,4 +1149,5 @@ private fun AestheticBannerFrameChromeOverlay(
         }
     }
 }
+
 

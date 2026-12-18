@@ -52,6 +52,11 @@ class CodeStudioViewModel(
     private val currentUserId: String? = null
 ) : ViewModel() {
 
+    private val _atelierHandoff = MutableStateFlow<AestheticPackage?>(null)
+    val atelierHandoff = _atelierHandoff.asStateFlow()
+    fun receiveAtelierHandoff(pkg: AestheticPackage) { _atelierHandoff.value = pkg }
+    fun clearAtelierHandoff() { _atelierHandoff.value = null }
+
     private val prefs = container.appContext.getSharedPreferences("orbit_code_studio_settings", android.content.Context.MODE_PRIVATE)
     private val settingsScope = currentUserId ?: "local_guest"
     private fun settingsKey(appId: String?) = "$settingsScope:${appId ?: "new"}:"
@@ -789,3 +794,4 @@ class CodeStudioViewModel(
             }
     }
 }
+
