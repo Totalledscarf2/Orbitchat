@@ -398,6 +398,7 @@ private fun OrbitEcosystemApp(
                                     IntelligenceScreen(
                                         viewModel = intelligenceViewModel,
                                         codeStudioViewModel = codeStudioViewModel,
+                                        workflowOwner = scopeKey,
                                         settings = effectiveProfile.intelligence,
                                         onOpenKeys = { navigateToRoute(ROUTE_KEYS) },
                                         onOpenAtelier = { navigateToRoute(ROUTE_ATELIER) },

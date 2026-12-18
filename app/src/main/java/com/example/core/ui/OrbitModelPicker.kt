@@ -21,7 +21,8 @@ fun OrbitModelPicker(
     textOnly: Boolean = false,
     enabled: Boolean = true,
     dialogOnly: Boolean = false,
-    onDismiss: () -> Unit = {}
+    onDismiss: () -> Unit = {},
+    allowNativeGemini: Boolean = true
 ) {
     val prefs = LocalContext.current.applicationContext.getSharedPreferences("orbit_model_picker", Context.MODE_PRIVATE)
     var favorites by remember { mutableStateOf(prefs.getStringSet("favorites", emptySet())?.toSet().orEmpty()) }
@@ -52,7 +53,7 @@ fun OrbitModelPicker(
             Column(Modifier.padding(16.dp)) {
                 Text("Seleccionar modelo", style = MaterialTheme.typography.titleLarge)
                 OutlinedTextField(query, { query = it }, label = { Text("Buscar modelo o proveedor") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                TextButton(onClick = { onSelect(""); open = false }) { Text("Gemini nativo") }
+                if (allowNativeGemini) TextButton(onClick = { onSelect(""); open = false }) { Text("Gemini nativo") }
                 Row { listOf("Todos", "Favoritos", "Recientes").forEach { tab ->
                     TextButton(onClick = { filter = tab }) { Text(if (filter == tab) "• $tab" else tab) }
                 } }

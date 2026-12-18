@@ -164,6 +164,7 @@ fun FocusedChatWorkspace(
     onDismissMemoryEvent: () -> Unit,
     onOpenCodeMode: () -> Unit,
     onOpenLabMode: () -> Unit,
+    onOpenWorkflows: () -> Unit = {},
     onClearError: () -> Unit,
     modifier: Modifier = Modifier,
     onTemporaryChat: () -> Unit = {},
@@ -206,7 +207,8 @@ fun FocusedChatWorkspace(
             onOpenAtelier = onOpenAtelier,
             onOpenMemoryAndPrompt = onOpenMemoryAndPrompt,
             onOpenCodeMode = onOpenCodeMode,
-            onOpenLabMode = onOpenLabMode
+            onOpenLabMode = onOpenLabMode,
+            onOpenWorkflows = onOpenWorkflows
         )
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -458,7 +460,8 @@ private fun FocusedChatHeader(
     onOpenAtelier: () -> Unit,
     onOpenMemoryAndPrompt: () -> Unit,
     onOpenCodeMode: () -> Unit,
-    onOpenLabMode: () -> Unit
+    onOpenLabMode: () -> Unit,
+    onOpenWorkflows: () -> Unit
 ) {
     val aes = LocalOrbitAesthetic.current
     val g = LocalOrbitProfile.current.global
@@ -613,6 +616,11 @@ private fun FocusedChatHeader(
                         color = c.textPrimary
                     )
                 }
+
+                TextButton(
+                    onClick = onOpenWorkflows,
+                    modifier = Modifier.testTag("focused_chat_open_workflows_button")
+                ) { Text("Workflows", color = c.textPrimary) }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

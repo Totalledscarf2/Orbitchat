@@ -7,6 +7,9 @@
 -->
 <full-backup-content>
     <exclude domain="sharedpref" path="orbit_github_token_vault.xml" />
+    <exclude domain="database" path="orbit_workflows.db" />
+    <exclude domain="database" path="orbit_workflows.db-wal" />
+    <exclude domain="database" path="orbit_workflows.db-shm" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

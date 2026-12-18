@@ -93,6 +93,7 @@ import kotlinx.coroutines.launch
 private enum class IntelligenceMode {
     FOCUSED_CHAT,
     CODE_STUDIO,
+    WORKFLOWS,
     LAB
 }
 
@@ -104,7 +105,8 @@ fun IntelligenceScreen(
     onOpenKeys: () -> Unit = {},
     onOpenAtelier: () -> Unit = {},
     onOpenCustomization: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    workflowOwner: String = "guest"
 ) {
     val aes = LocalOrbitAesthetic.current
     val c = aes.colors
@@ -216,6 +218,7 @@ fun IntelligenceScreen(
                 onDismissMemoryEvent = { viewModel.dismissMemoryEvent() },
                 onOpenCodeMode = { activeMode = IntelligenceMode.CODE_STUDIO },
                 onOpenLabMode = { activeMode = IntelligenceMode.LAB },
+                onOpenWorkflows = { activeMode = IntelligenceMode.WORKFLOWS },
                 onClearError = { viewModel.clearError() },
                 modifier = modifier
             )
@@ -229,6 +232,12 @@ fun IntelligenceScreen(
                 onOpenLab = { activeMode = IntelligenceMode.LAB },
                 modifier = modifier
             )
+        }
+
+        IntelligenceMode.WORKFLOWS -> {
+            androidx.compose.runtime.key(workflowOwner) {
+                com.example.workflows.WorkflowsScreen(workflowOwner, { activeMode = IntelligenceMode.FOCUSED_CHAT }, modifier)
+            }
         }
 
         IntelligenceMode.LAB -> {

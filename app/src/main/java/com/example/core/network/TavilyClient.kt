@@ -46,8 +46,8 @@ class TavilyClient(
 ) {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun search(query: String, mode: TavilySearchMode): TavilyExecutionResult = withContext(Dispatchers.IO) {
-        val apiKey = SecretsConfig.tavilyApiKey
+    suspend fun search(query: String, mode: TavilySearchMode, apiKeyOverride: String? = null): TavilyExecutionResult = withContext(Dispatchers.IO) {
+        val apiKey = apiKeyOverride ?: SecretsConfig.tavilyApiKey
         if (apiKey.isBlank()) {
             throw IllegalStateException("Tavily API Key no configurada. Agrégala en el apartado Llaves.")
         }

@@ -50,11 +50,11 @@ class OpenRouterClient(
 ) {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun fetchLiveModels(): List<AiModelDescriptor> = withContext(Dispatchers.IO) {
+    suspend fun fetchLiveModels(apiKeyOverride: String? = null): List<AiModelDescriptor> = withContext(Dispatchers.IO) {
         val requestBuilder = Request.Builder()
             .url("https://openrouter.ai/api/v1/models")
             .get()
-        val apiKey = SecretsConfig.openRouterApiKey
+        val apiKey = apiKeyOverride ?: SecretsConfig.openRouterApiKey
         if (apiKey.isNotBlank()) {
             requestBuilder.addHeader("Authorization", "Bearer $apiKey")
         }
@@ -169,9 +169,12 @@ class OpenRouterClient(
         onToolStatus: (String) -> Unit,
         systemPrompt: String? = null,
         onPartial: ((String) -> Unit)? = null,
-        onReasoning: ((String) -> Unit)? = null
+        onReasoning: ((String) -> Unit)? = null,
+        apiKeyOverride: String? = null,
+        strictModel: Boolean = false
     ): OpenRouterChatResult = withContext(Dispatchers.IO) {
-        val apiKey = SecretsConfig.openRouterApiKey
+        val apiKey = apiKeyOverride ?: SecretsConfig.openRouterApiKey
+        require(!strictModel || !allowAutonomousTavilyTool)
         if (apiKey.isBlank()) {
             throw IllegalStateException("OpenRouter API Key no configurada. Agrégala en el apartado Llaves.")
         }
@@ -260,7 +263,8 @@ class OpenRouterClient(
             maxTokens = maxTokens,
             includeTavilyTool = includeTool,
             onPartial = if (includeTool) null else onPartial,
-            onReasoning = onReasoning
+            onReasoning = onReasoning,
+            strictModel = strictModel
         )
 
         var actualModelId = firstResponse.actualModelId
@@ -347,10 +351,12 @@ class OpenRouterClient(
         maxTokens: Int,
         includeTavilyTool: Boolean,
         onPartial: ((String) -> Unit)? = null,
-        onReasoning: ((String) -> Unit)? = null
+        onReasoning: ((String) -> Unit)? = null,
+        strictModel: Boolean = false
     ): RawCompletion {
         val payload = JSONObject().apply {
             put("model", modelId)
+            if (strictModel) put("provider", JSONObject().put("allow_fallbacks", false))
             put("messages", messages)
             put("temperature", temperature)
             put("max_tokens", maxTokens)

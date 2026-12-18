@@ -6,8 +6,14 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="orbit_github_token_vault.xml" />
+        <exclude domain="database" path="orbit_workflows.db" />
+        <exclude domain="database" path="orbit_workflows.db-wal" />
+        <exclude domain="database" path="orbit_workflows.db-shm" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="orbit_github_token_vault.xml" />
+        <exclude domain="database" path="orbit_workflows.db" />
+        <exclude domain="database" path="orbit_workflows.db-wal" />
+        <exclude domain="database" path="orbit_workflows.db-shm" />
     </device-transfer>
 </data-extraction-rules>
