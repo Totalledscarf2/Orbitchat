@@ -425,6 +425,7 @@ private fun OrbitEcosystemApp(
                                             navigateToRoute(ROUTE_POSTERS)
                                         },
                                         onOpenCustomization = { navigateToRoute(ROUTE_CUSTOMIZATION) },
+                                        onOpenCodeStudio = { pkg -> codeStudioViewModel.receiveAtelierHandoff(pkg); navigateToRoute(ROUTE_INTELLIGENCE) },
                                         onOpenTransformation = { pkg ->
                                             atelierViewModel.loadIntoCustomizer(pkg)
                                             navigateToRoute("atelier_transformation")
@@ -566,4 +567,5 @@ private fun OrbitEcosystemApp(
         }
     }
 }
+
 

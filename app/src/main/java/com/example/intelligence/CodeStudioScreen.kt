@@ -126,6 +126,7 @@ fun CodeStudioScreen(
     val context = LocalContext.current
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val handoff by viewModel.atelierHandoff.collectAsStateWithLifecycle()
     val savedApps by viewModel.savedApps.collectAsStateWithLifecycle()
     val models by viewModel.catalogModels.collectAsStateWithLifecycle()
 
@@ -186,7 +187,11 @@ fun CodeStudioScreen(
                 onGenerationSettings = { if (!uiState.isGenerating && !uiState.isResolvingModel) showGenerationSettings = true },
                 onStopGeneration = viewModel::stopGeneration,
                 onToggleInheritAesthetic = viewModel::setInheritActiveAesthetic,
-                onCreateApp = { prompt -> viewModel.createNewApp(prompt, aes) },
+                onCreateApp = { prompt ->
+                    viewModel.createNewApp(prompt, handoff ?: aes)
+                },
+                handoffName = handoff?.name,
+                onClearHandoff = viewModel::clearAtelierHandoff,
                 onOpenApp = { app -> viewModel.openApp(app.id, 0) },
                 onDuplicateApp = viewModel::duplicateApp,
                 onDeleteApp = { appToDelete = it },
@@ -281,6 +286,8 @@ private fun CodeStudioHomeContent(
     onStopGeneration: () -> Unit,
     onToggleInheritAesthetic: (Boolean) -> Unit,
     onCreateApp: (String) -> Unit,
+    handoffName: String?,
+    onClearHandoff: () -> Unit,
     onOpenApp: (OrbitCodeApp) -> Unit,
     onDuplicateApp: (OrbitCodeApp) -> Unit,
     onDeleteApp: (OrbitCodeApp) -> Unit,
@@ -393,6 +400,14 @@ private fun CodeStudioHomeContent(
             }
         }
 
+        if (handoffName != null) {
+            item {
+                OrbitPanel(accentColor = accent) {
+                    Text("Identidad de Atelier · $handoffName")
+                    TextButton(onClick = onClearHandoff) { Text("Quitar identidad") }
+                }
+            }
+        }
         // Section 1: "Crear nueva app" (Google AI Studio prompt builder)
         item {
             OrbitPanel(accentColor = accent) {
@@ -1272,3 +1287,4 @@ private fun CodeStudioGenerationSettingsDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
 }
+

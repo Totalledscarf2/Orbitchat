@@ -69,6 +69,87 @@ class AtelierViewModel(
     private val _uiState = MutableStateFlow(AtelierUiState())
     val uiState: StateFlow<AtelierUiState> = _uiState.asStateFlow()
 
+    private val _collection = MutableStateFlow(AtelierCollection())
+    val collection = _collection.asStateFlow()
+    private val _gallery = MutableStateFlow<List<com.example.core.firebase.AtelierGalleryEntry>>(emptyList())
+    val gallery = _gallery.asStateFlow()
+    private val _empireBusy = MutableStateFlow(false)
+    val empireBusy = _empireBusy.asStateFlow()
+    private val _agentReport = MutableStateFlow<AtelierAgentReport?>(null)
+    val agentReport = _agentReport.asStateFlow()
+
+    private fun empireOperation(block: suspend () -> Unit) {
+        if (_empireBusy.value) return
+        _empireBusy.value = true
+        viewModelScope.launch {
+            try { block() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = "No se completó la operación. Revisa la conexión y la configuración.") }
+            } finally { _empireBusy.value = false }
+        }
+    }
+
+    fun refreshGallery() = empireOperation {
+        _gallery.value = container.firestoreRepo.fetchAtelierGallery().getOrThrow()
+    }
+
+    fun submitGallery(pkg: AestheticPackage) = empireOperation {
+        require(validateAestheticPackage(pkg).valid)
+        container.firestoreRepo.submitAtelierGallery(
+            java.util.UUID.randomUUID().toString(), AtelierPortable.encode(pkg)
+        ).getOrThrow()
+        _uiState.update { it.copy(statusMessage = "Publicación enviada a moderación.") }
+    }
+
+    fun rateGallery(id: String, stars: Int) = empireOperation {
+        container.firestoreRepo.rateAtelierGallery(id, stars).getOrThrow()
+        _uiState.update { it.copy(statusMessage = "Valoración guardada.") }
+    }
+
+    fun importEmpirePackage(raw: String) = empireOperation {
+        val pkg = requireNotNull(AtelierPortable.decode(raw))
+        container.atelierStore.upsertPackage(pkg)
+        _uiState.update { it.copy(statusMessage = "Importada en Mi Atelier: ${pkg.name}") }
+    }
+
+    fun installGalleryEntry(raw: String) = importEmpirePackage(raw)
+
+    fun updateCollection(id: String, group: String? = null, toggleFavorite: Boolean = false) = empireOperation {
+        val old = _collection.value
+        val favorites = if (!toggleFavorite) old.favorites else if (id in old.favorites)
+            old.favorites - id else old.favorites + id
+        val groups = if (group == null) old.groups else if (group.isBlank()) old.groups - id
+            else old.groups + (id to group.trim().take(60))
+        val next = AtelierCollection(favorites, groups)
+        container.atelierStore.saveAtelierCollection(currentUserId, next)
+        _collection.value = next
+    }
+
+    fun runCreativeCollective(brief: String, modelId: String) = empireOperation {
+        require(brief.isNotBlank())
+        val system = "Eres parte del equipo creativo de Atelier. Responde en español con instrucciones concretas de diseño."
+        suspend fun ask(prompt: String): String {
+            if (modelId.isBlank()) return container.geminiAi.generateTextUnary(prompt, system).take(5000)
+            val model = container.openRouterClient.resolveTextModel(modelId)
+            return container.openRouterClient.chatCompletionWithOptionalTavilyTool(
+                model = model, history = emptyList(), userPrompt = prompt,
+                attachedBitmaps = emptyList(), temperature = 0.6, maxTokens = 2048,
+                allowAutonomousTavilyTool = false, canAffordSearchTokens = { false },
+                onToolStatus = {}, systemPrompt = system
+            ).content.take(5000)
+        }
+        val direction = ask("Director de arte. Define la dirección para este brief: ${brief.take(4000)}")
+        val design = ask("Diseñador. Propón paleta, tipografía, materiales y movimiento. Brief: ${brief.take(4000)}\nDirección: $direction")
+        val audit = ask("Auditor. Revisa contraste, legibilidad y coherencia. Señala riesgos y mejoras. Propuesta: $design")
+        _agentReport.value = AtelierAgentReport(direction, design, audit)
+    }
+
+    fun useAgentReport() {
+        val report = _agentReport.value ?: return
+        updateCreative { it.copy(brief = (report.direction + "\n" + report.design + "\n" + report.audit).take(4000)) }
+    }
+
     private val _creativeDraft = MutableStateFlow<AtelierCreativeDraft?>(null)
     val creativeDraft = _creativeDraft.asStateFlow()
     private val _creativeBusy = MutableStateFlow(false)
@@ -78,6 +159,7 @@ class AtelierViewModel(
 
     init {
         viewModelScope.launch {
+            _collection.value = container.atelierStore.loadAtelierCollection(currentUserId)
             try {
                 _creativeDraft.value = container.atelierStore.loadCreativeDraft(currentUserId) ?: AtelierCreativeDraft()
             } catch (e: CancellationException) {
@@ -1243,4 +1325,5 @@ class AtelierViewModel(
             }
     }
 }
+
 
