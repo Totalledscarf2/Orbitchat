@@ -76,6 +76,7 @@ import com.example.core.local.OrbitKeySlot
 import com.example.core.local.OrbitKeysSnapshot
 import com.example.core.network.OrbitIntegrationStatus
 import com.example.core.network.SecretsConfig
+import com.example.core.network.isValidGitHubToken
 import com.example.core.network.SpotifyRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -114,11 +115,22 @@ class KeysViewModel(
             }
             return false
         }
-        SecretsConfig.saveKey(slot, clean)
-        OrbitFirebaseBootstrap.ensureInitialized(container.appContext)
+        if (slot == OrbitKeySlot.GITHUB_TOKEN && !isValidGitHubToken(clean)) {
+            _uiState.update { it.copy(errorMessage = "Ingresa un token personal de GitHub válido.", statusMessage = null) }
+            return false
+        }
+        if (slot == OrbitKeySlot.GITHUB_TOKEN) {
+            if (runCatching { SecretsConfig.saveKey(slot, clean) }.isFailure || !snapshot.value.githubConfigured) {
+                _uiState.update { it.copy(errorMessage = "No se pudo guardar el token en la bóveda del dispositivo.", statusMessage = null) }
+                return false
+            }
+        } else {
+            SecretsConfig.saveKey(slot, clean)
+            OrbitFirebaseBootstrap.ensureInitialized(container.appContext)
+        }
         _uiState.update {
             it.copy(
-                statusMessage = "${slot.label} guardada y cifrada en este dispositivo.",
+                statusMessage = if (slot == OrbitKeySlot.GITHUB_TOKEN) "Token de GitHub guardado y cifrado en este dispositivo." else "${slot.label} guardada y cifrada en este dispositivo.",
                 errorMessage = null
             )
         }
@@ -313,6 +325,7 @@ fun OrbitKeysScreen(
 
     var geminiDraft by rememberSaveable { mutableStateOf("") }
     var openRouterDraft by rememberSaveable { mutableStateOf("") }
+    var githubDraft by remember { mutableStateOf("") }
     var tavilyDraft by rememberSaveable { mutableStateOf("") }
     var spotifyDraft by rememberSaveable { mutableStateOf("") }
     var googleClientIdDraft by rememberSaveable { mutableStateOf("") }
@@ -329,6 +342,7 @@ fun OrbitKeysScreen(
         snapshot.geminiConfigured,
         snapshot.openRouterConfigured,
         snapshot.tavilyConfigured,
+        snapshot.githubConfigured,
         snapshot.spotifyConfigured,
         snapshot.googleClientIdConfigured,
         snapshot.firebaseApiKeyConfigured && snapshot.firebaseAppIdConfigured && snapshot.firebaseProjectIdConfigured
@@ -489,6 +503,23 @@ fun OrbitKeysScreen(
                         Text("Probar")
                     }
                 }
+            )
+        }
+
+        item {
+            KeyEntryCard(
+                title = "Token de GitHub",
+                description = "Importa archivos HTML desde Code Studio. Usa un token personal limitado al repositorio con Contents: Read-only.",
+                placeholder = "github_pat_…",
+                configured = snapshot.githubConfigured,
+                maskedValue = "••••",
+                draftValue = githubDraft,
+                onDraftChange = { githubDraft = it.take(512) },
+                onSave = { if (keysViewModel.saveKey(OrbitKeySlot.GITHUB_TOKEN, githubDraft)) githubDraft = "" },
+                onClear = { keysViewModel.clearKey(OrbitKeySlot.GITHUB_TOKEN); githubDraft = "" },
+                accent = c.primary,
+                inputTestTag = "keys_github_input",
+                saveTestTag = "keys_github_save"
             )
         }
 

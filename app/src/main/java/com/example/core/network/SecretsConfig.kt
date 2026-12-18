@@ -49,6 +49,9 @@ object SecretsConfig {
     val openRouterApiKey: String
         get() = vault?.getOpenRouterApiKey().orEmpty()
 
+    val githubToken: String
+        get() = vault?.getGitHubToken().orEmpty()
+
     val tavilyApiKey: String
         get() = vault?.getTavilyApiKey().orEmpty()
 

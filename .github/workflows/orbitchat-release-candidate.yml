@@ -37,7 +37,7 @@ jobs:
           test -s "$apk"
           aapt="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -1)"
           "$aapt" dump badging "$apk" > /tmp/orbitchat-badging.txt
-          grep -F "package: name='com.aistudio.orbit.vqrkzm' versionCode='5' versionName='1.1.0-rc.1'" /tmp/orbitchat-badging.txt
+          grep -F "package: name='com.aistudio.orbit.vqrkzm' versionCode='6' versionName='1.1.0-rc.2'" /tmp/orbitchat-badging.txt
           grep -F "application-label:'Orbitchat'" /tmp/orbitchat-badging.txt
           grep -F 'launchable-activity:' /tmp/orbitchat-badging.txt
           "$aapt" dump resources "$apk" > /tmp/orbitchat-resources.txt

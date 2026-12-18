@@ -611,7 +611,7 @@ class CodeStudioViewModel(
         }
     }
 
-    fun importHtmlApp(fileName: String, htmlCode: String) {
+    fun importHtmlApp(fileName: String, htmlCode: String, fromGitHub: Boolean = false) {
         if (_uiState.value.isGenerating) return
         val cleanHtml = htmlCode.trim()
         if (cleanHtml.isBlank()) {
@@ -627,11 +627,11 @@ class CodeStudioViewModel(
             val imported = OrbitCodeApp(
                 id = newId,
                 title = title,
-                description = "Importada desde archivo HTML",
+                description = if (fromGitHub) "Importada desde GitHub" else "Importada desde archivo HTML",
                 htmlCode = cleanHtml,
-                modelId = _uiState.value.selectedModel.id,
+                modelId = if (fromGitHub) "" else _uiState.value.selectedModel.id,
                 modelName = "Importada",
-                aestheticName = "Archivo local",
+                aestheticName = if (fromGitHub) "Archivo de GitHub" else "Archivo local",
                 createdAtMillis = now,
                 updatedAtMillis = now,
                 versions = listOf(
@@ -648,7 +648,7 @@ class CodeStudioViewModel(
             _uiState.update {
                 it.copy(
                     selectedAppId = newId,
-                    workspaceTab = 0,
+                    workspaceTab = if (fromGitHub) 1 else 0,
                     previewReloadNonce = it.previewReloadNonce + 1,
                     statusMessage = "\"$title\" importada y abierta."
                 )

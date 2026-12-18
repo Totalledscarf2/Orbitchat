@@ -18,6 +18,7 @@ enum class OrbitKeySlot(val storageKey: String, val label: String) {
     GEMINI("enc_gemini_api_key", "Gemini API Key"),
     OPENROUTER("enc_openrouter_api_key", "OpenRouter API Key"),
     TAVILY("enc_tavily_api_key", "Tavily API Key"),
+    GITHUB_TOKEN("enc_github_token", "Token de GitHub"),
     SPOTIFY_CLIENT_ID("enc_spotify_client_id", "Spotify Client ID"),
     GOOGLE_WEB_CLIENT_ID("enc_google_web_client_id", "Google Sign-In Client ID"),
     FIREBASE_API_KEY("enc_firebase_api_key", "Firebase API Key"),
@@ -44,12 +45,17 @@ data class OrbitKeysSnapshot(
     val firebaseProjectIdConfigured: Boolean = false,
     val firebaseProjectIdMasked: String = "",
     val firestoreDatabaseIdConfigured: Boolean = false,
-    val firestoreDatabaseIdMasked: String = ""
+    val firestoreDatabaseIdMasked: String = "",
+    val githubConfigured: Boolean = false
 )
 
 class OrbitKeyVault(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val githubPrefs = appContext.getSharedPreferences("orbit_github_token_vault", Context.MODE_PRIVATE)
+
+    private fun storage(slot: OrbitKeySlot) = if (slot == OrbitKeySlot.GITHUB_TOKEN) githubPrefs else prefs
 
     @Volatile
     private var geminiCache: String = ""
@@ -78,6 +84,9 @@ class OrbitKeyVault(context: Context) {
     @Volatile
     private var firestoreDatabaseIdCache: String = ""
 
+    @Volatile
+    private var githubTokenCache: String = ""
+
     private val _snapshot = MutableStateFlow(OrbitKeysSnapshot())
     val snapshot: StateFlow<OrbitKeysSnapshot> = _snapshot.asStateFlow()
 
@@ -91,9 +100,11 @@ class OrbitKeyVault(context: Context) {
         firebaseAppIdCache = readDecrypted(OrbitKeySlot.FIREBASE_APP_ID)
         firebaseProjectIdCache = readDecrypted(OrbitKeySlot.FIREBASE_PROJECT_ID)
         firestoreDatabaseIdCache = readDecrypted(OrbitKeySlot.FIRESTORE_DATABASE_ID)
+        githubTokenCache = readDecrypted(OrbitKeySlot.GITHUB_TOKEN)
         publishSnapshot()
     }
 
+    fun getGitHubToken(): String = githubTokenCache
     fun getGeminiApiKey(): String = geminiCache
     fun getOpenRouterApiKey(): String = openRouterCache
     fun getTavilyApiKey(): String = tavilyCache
@@ -111,13 +122,13 @@ class OrbitKeyVault(context: Context) {
             return
         }
         val encrypted = encryptValue(clean)
-        prefs.edit().putString(slot.storageKey, encrypted).apply()
+        storage(slot).edit().putString(slot.storageKey, encrypted).apply()
         setCache(slot, clean)
         publishSnapshot()
     }
 
     fun clearKey(slot: OrbitKeySlot) {
-        prefs.edit().remove(slot.storageKey).apply()
+        storage(slot).edit().remove(slot.storageKey).apply()
         setCache(slot, "")
         publishSnapshot()
     }
@@ -125,7 +136,8 @@ class OrbitKeyVault(context: Context) {
     fun clearAll() {
         val editor = prefs.edit()
         OrbitKeySlot.entries.forEach { slot ->
-            editor.remove(slot.storageKey)
+            if (slot == OrbitKeySlot.GITHUB_TOKEN) githubPrefs.edit().remove(slot.storageKey).apply()
+            else editor.remove(slot.storageKey)
             setCache(slot, "")
         }
         editor.apply()
@@ -137,6 +149,7 @@ class OrbitKeyVault(context: Context) {
             OrbitKeySlot.GEMINI -> geminiCache = value
             OrbitKeySlot.OPENROUTER -> openRouterCache = value
             OrbitKeySlot.TAVILY -> tavilyCache = value
+            OrbitKeySlot.GITHUB_TOKEN -> githubTokenCache = value
             OrbitKeySlot.SPOTIFY_CLIENT_ID -> spotifyCache = value
             OrbitKeySlot.GOOGLE_WEB_CLIENT_ID -> googleClientIdCache = value
             OrbitKeySlot.FIREBASE_API_KEY -> firebaseApiKeyCache = value
@@ -165,12 +178,13 @@ class OrbitKeyVault(context: Context) {
             firebaseProjectIdConfigured = firebaseProjectIdCache.isNotBlank(),
             firebaseProjectIdMasked = firebaseProjectIdCache,
             firestoreDatabaseIdConfigured = firestoreDatabaseIdCache.isNotBlank(),
-            firestoreDatabaseIdMasked = firestoreDatabaseIdCache
+            firestoreDatabaseIdMasked = firestoreDatabaseIdCache,
+            githubConfigured = githubTokenCache.isNotBlank()
         )
     }
 
     private fun readDecrypted(slot: OrbitKeySlot): String {
-        val payload = prefs.getString(slot.storageKey, null)?.takeIf { it.isNotBlank() } ?: return ""
+        val payload = storage(slot).getString(slot.storageKey, null)?.takeIf { it.isNotBlank() } ?: return ""
         return runCatching { decryptValue(payload) }.getOrDefault("")
     }
 

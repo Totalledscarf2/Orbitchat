@@ -133,6 +133,14 @@ fun CodeStudioScreen(
         savedApps.firstOrNull { it.id == uiState.selectedAppId }
     }
 
+    var showGitHubImport by remember { mutableStateOf(false) }
+    if (showGitHubImport) {
+        GitHubHtmlImportDialog(
+            onImport = { name, content -> viewModel.importHtmlApp(name, content, fromGitHub = true); showGitHubImport = false },
+            onDismiss = { showGitHubImport = false }
+        )
+    }
+
     var showModelDialog by remember { mutableStateOf(false) }
     var showGenerationSettings by remember { mutableStateOf(false) }
     var appToDelete by remember { mutableStateOf<OrbitCodeApp?>(null) }
@@ -191,6 +199,7 @@ fun CodeStudioScreen(
                 onDuplicateApp = viewModel::duplicateApp,
                 onDeleteApp = { appToDelete = it },
                 onImportHtml = { importHtmlLauncher.launch(arrayOf("text/html", "text/plain")) },
+                onImportGitHub = { showGitHubImport = true },
                 onOpenChat = onOpenChat,
                 onOpenLab = onOpenLab,
                 onClearNotices = viewModel::clearNotices,
@@ -285,6 +294,7 @@ private fun CodeStudioHomeContent(
     onDuplicateApp: (OrbitCodeApp) -> Unit,
     onDeleteApp: (OrbitCodeApp) -> Unit,
     onImportHtml: () -> Unit,
+    onImportGitHub: () -> Unit,
     onOpenChat: () -> Unit,
     onOpenLab: () -> Unit,
     onClearNotices: () -> Unit,
@@ -541,6 +551,12 @@ private fun CodeStudioHomeContent(
                     Spacer(Modifier.width(6.dp))
                     Text("Importar .html")
                 }
+            }
+        }
+
+        item {
+            OutlinedButton(onClick = onImportGitHub, enabled = !uiState.isGenerating, modifier = Modifier.fillMaxWidth().testTag("code_studio_import_github")) {
+                Text("Importar HTML desde GitHub")
             }
         }
 
