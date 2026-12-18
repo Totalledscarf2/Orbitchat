@@ -509,7 +509,7 @@ fun OrbitKeysScreen(
         item {
             KeyEntryCard(
                 title = "Token de GitHub",
-                description = "Importa archivos HTML desde Code Studio. Usa un token personal limitado al repositorio con Contents: Read-only.",
+                description = "Importa o sube archivos HTML desde Code Studio. Limita el token al repositorio elegido: Contents: Read-only para importar o Read and write para subir.",
                 placeholder = "github_pat_…",
                 configured = snapshot.githubConfigured,
                 maskedValue = "••••",

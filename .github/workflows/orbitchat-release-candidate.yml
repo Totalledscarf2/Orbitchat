@@ -5,6 +5,10 @@ on:
     branches: [release/orbitchat-1.1]
   workflow_dispatch:
 
+concurrency:
+  group: orbitchat-candidate
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

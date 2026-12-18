@@ -133,6 +133,10 @@ fun CodeStudioScreen(
         savedApps.firstOrNull { it.id == uiState.selectedAppId }
     }
 
+    var githubPublishHtml by remember { mutableStateOf<String?>(null) }
+    githubPublishHtml?.let { html ->
+        GitHubHtmlPublishDialog(html = html, onDismiss = { githubPublishHtml = null })
+    }
     var showGitHubImport by remember { mutableStateOf(false) }
     if (showGitHubImport) {
         GitHubHtmlImportDialog(
@@ -206,6 +210,9 @@ fun CodeStudioScreen(
                 modifier = Modifier.weight(1f)
             )
         } else {
+            TextButton(onClick = { githubPublishHtml = activeApp.htmlCode }, enabled = !uiState.isGenerating && !uiState.isCommitting && activeApp.htmlCode.isNotBlank()) {
+                Text("Subir HTML a GitHub")
+            }
             CodeAppWorkspaceContent(
                 app = activeApp,
                 uiState = uiState,

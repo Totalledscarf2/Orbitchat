@@ -32,6 +32,21 @@ class GitHubContentsClientTest {
         assertThrows(IllegalArgumentException::class.java) { githubHtmlRequest("https://other.example/project", "index.html", "", fakePat) }
     }
 
+    @Test fun writeRequiresTokenAndMakesCreateOnlyCommitRequest() {
+        val request = githubWriteRequest("example/project", "preview.html", "preview/one", "<b>hi</b>", fakePat)
+        val buffer = okio.Buffer()
+        request.body!!.writeTo(buffer)
+        val payload = JSONObject(buffer.readUtf8())
+        assertEquals("PUT", request.method)
+        assertEquals("api.github.com", request.url.host)
+        assertEquals("preview/one", payload.getString("branch"))
+        assertEquals("PGI+aGk8L2I+", payload.getString("content"))
+        assertFalse(payload.has("sha"))
+        assertThrows(IllegalArgumentException::class.java) { githubWriteRequest("example/project", "preview.html", "", "<b>hi</b>", fakePat) }
+        assertThrows(IllegalArgumentException::class.java) { githubWriteRequest("example/project", ".github/preview.html", "preview/one", "<b>hi</b>", fakePat) }
+        assertThrows(IllegalArgumentException::class.java) { githubWriteRequest("example/project", "preview.html", "preview/one", "<b>hi</b>", "") }
+    }
+
     @Test fun decodesFileAndRejectsNonFilesAndTruncatedContent() {
         val data = JSONObject("""{"type":"file","encoding":"base64","size":9,"content":"PGI+aGk8L2I+"}""")
         assertEquals("<b>hi</b>", decodeGitHubHtml(data))
