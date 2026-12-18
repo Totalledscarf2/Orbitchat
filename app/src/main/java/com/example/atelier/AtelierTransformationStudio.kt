@@ -163,7 +163,7 @@ fun AtelierTransformationStudio(
                 OrbitPanel(accentColor = accent) {
                     Text(
                         text = if (selectedModality == StudioModality.AUTOMATIC) {
-                            "Generación Estética Automática (10 Dimensiones)"
+                            "Transformación Automática (10 Dimensiones)"
                         } else {
                             "Propuesta & Refinamiento Híbrido IA"
                         },
@@ -209,12 +209,12 @@ fun AtelierTransformationStudio(
                     OrbitAdaptiveTextField(
                         value = prompt,
                         onValueChange = { prompt = it },
-                        placeholder = "Nueva propuesta: Ej. Revista Bauhaus 1968, papel cálido, rojo vermellón y tipografía Courier",
+                        placeholder = "Transformación: Ej. Revista Bauhaus 1968, papel cálido, rojo vermellón y tipografía Courier",
                         modifier = Modifier.fillMaxWidth().testTag("atelier_create_prompt"),
                         maxLines = 4
                     )
                     Spacer(Modifier.height(8.dp))
-                    Text("FUSIONAR BASES (OPCIONAL)", style = MaterialTheme.typography.labelSmall, color = accent)
+                    Text("FUSIONAR O ELEGIR OTRA BASE (OPCIONAL)", style = MaterialTheme.typography.labelSmall, color = accent)
                     Spacer(Modifier.height(4.dp))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -295,7 +295,7 @@ fun AtelierTransformationStudio(
                         Spacer(Modifier.height(8.dp))
                     }
                     OrbitActionButton(
-                        text = if (uiState.isSynthesizing) "Investigando y sintetizando..." else "Generar Nueva Propuesta",
+                        text = if (uiState.isSynthesizing) "Investigando y sintetizando..." else "Transformar estética",
                         icon = Icons.Default.AutoAwesome,
                         enabled = (prompt.isNotBlank() || uiState.referenceImages.isNotEmpty()) && !uiState.isSynthesizing,
                         onClick = { onSynthesize(prompt, baseA, baseB, genArt, autoCoherence, useWebTavily && integrationStatus.tavilyConfigured) },
@@ -515,7 +515,7 @@ fun AtelierTransformationStudio(
     }
 }
 
-private fun applyColorKey(pkg: AestheticPackage, key: String, hex: String): AestheticPackage = when (key) {
+internal fun applyColorKey(pkg: AestheticPackage, key: String, hex: String): AestheticPackage = when (key) {
     "Fondo 1" -> pkg.copy(colors = pkg.colors.copy(backgroundHex = hex))
     "Fondo 2" -> pkg.copy(colors = pkg.colors.copy(backgroundSecondaryHex = hex))
     "Superficie" -> pkg.copy(colors = pkg.colors.copy(surfaceHex = hex))
@@ -536,7 +536,7 @@ private fun applyColorKey(pkg: AestheticPackage, key: String, hex: String): Aest
 }
 
 @Composable
-private fun ColorsDimensionEditor(
+internal fun ColorsDimensionEditor(
     editing: AestheticPackage,
     onPickColor: (String, String) -> Unit,
     onUpdate: ((AestheticPackage) -> AestheticPackage) -> Unit
@@ -577,7 +577,7 @@ private fun ColorsDimensionEditor(
 }
 
 @Composable
-private fun TypographyDimensionEditor(
+internal fun TypographyDimensionEditor(
     editing: AestheticPackage,
     accent: Color,
     onUpdate: ((AestheticPackage) -> AestheticPackage) -> Unit
@@ -621,7 +621,7 @@ private fun TypographyDimensionEditor(
 }
 
 @Composable
-private fun GeometryDimensionEditor(
+internal fun GeometryDimensionEditor(
     editing: AestheticPackage,
     onUpdate: ((AestheticPackage) -> AestheticPackage) -> Unit
 ) {
@@ -652,7 +652,7 @@ private fun GeometryDimensionEditor(
 }
 
 @Composable
-private fun MaterialsDimensionEditor(
+internal fun MaterialsDimensionEditor(
     editing: AestheticPackage,
     accent: Color,
     onUpdate: ((AestheticPackage) -> AestheticPackage) -> Unit
@@ -689,7 +689,7 @@ private fun MaterialsDimensionEditor(
 }
 
 @Composable
-private fun LightingDimensionEditor(
+internal fun LightingDimensionEditor(
     editing: AestheticPackage,
     onUpdate: ((AestheticPackage) -> AestheticPackage) -> Unit
 ) {
@@ -711,7 +711,7 @@ private fun LightingDimensionEditor(
 }
 
 @Composable
-private fun IconographyDimensionEditor(
+internal fun IconographyDimensionEditor(
     editing: AestheticPackage,
     accent: Color,
     onUpdate: ((AestheticPackage) -> AestheticPackage) -> Unit
@@ -737,7 +737,7 @@ private fun IconographyDimensionEditor(
 }
 
 @Composable
-private fun BackgroundsDimensionEditor(
+internal fun BackgroundsDimensionEditor(
     editing: AestheticPackage,
     accent: Color,
     onUpdate: ((AestheticPackage) -> AestheticPackage) -> Unit
@@ -756,7 +756,7 @@ private fun BackgroundsDimensionEditor(
 }
 
 @Composable
-private fun AnimationsDimensionEditor(
+internal fun AnimationsDimensionEditor(
     editing: AestheticPackage,
     accent: Color,
     onUpdate: ((AestheticPackage) -> AestheticPackage) -> Unit
@@ -782,7 +782,7 @@ private fun AnimationsDimensionEditor(
 }
 
 @Composable
-private fun DistributionDimensionEditor(
+internal fun DistributionDimensionEditor(
     editing: AestheticPackage,
     accent: Color,
     onUpdate: ((AestheticPackage) -> AestheticPackage) -> Unit
@@ -833,7 +833,7 @@ private fun DistributionDimensionEditor(
 }
 
 @Composable
-private fun PillarsDimensionEditor(
+internal fun PillarsDimensionEditor(
     editing: AestheticPackage,
     accent: Color,
     onPickColor: (String, String) -> Unit,
@@ -918,7 +918,7 @@ private fun ColorTokenChip(
 }
 
 @Composable
-private fun LabeledSlider(
+internal fun LabeledSlider(
     title: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
@@ -941,7 +941,7 @@ private fun LabeledSlider(
 }
 
 @Composable
-private fun RowSwitch(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+internal fun RowSwitch(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val c = LocalOrbitAesthetic.current.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -975,3 +975,4 @@ private fun ReferenceStrip(images: List<Bitmap>, onRemove: (Int) -> Unit, accent
         }
     }
 }
+

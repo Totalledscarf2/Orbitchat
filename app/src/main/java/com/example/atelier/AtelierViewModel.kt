@@ -1,6 +1,8 @@
 package com.example.atelier
 
 import android.graphics.Bitmap
+import android.net.Uri
+import com.example.core.network.AiModelDescriptor
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -22,6 +24,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -64,6 +68,163 @@ class AtelierViewModel(
 
     private val _uiState = MutableStateFlow(AtelierUiState())
     val uiState: StateFlow<AtelierUiState> = _uiState.asStateFlow()
+
+    private val _creativeDraft = MutableStateFlow<AtelierCreativeDraft?>(null)
+    val creativeDraft = _creativeDraft.asStateFlow()
+    private val _creativeBusy = MutableStateFlow(false)
+    val creativeBusy = _creativeBusy.asStateFlow()
+    private val _creativeModels = MutableStateFlow<List<AiModelDescriptor>>(emptyList())
+    val creativeModels = _creativeModels.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            try {
+                _creativeDraft.value = container.atelierStore.loadCreativeDraft(currentUserId) ?: AtelierCreativeDraft()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _creativeDraft.value = AtelierCreativeDraft()
+                _uiState.update { it.copy(errorMessage = "No se pudo recuperar el borrador de Canvas.") }
+            }
+            _creativeDraft.filterNotNull().collect { draft ->
+                try {
+                    container.atelierStore.saveCreativeDraft(currentUserId, draft)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _uiState.update { it.copy(errorMessage = "No se pudo autoguardar Canvas. Comprueba el almacenamiento.") }
+                }
+            }
+        }
+    }
+
+    fun updateCreative(transform: (AtelierCreativeDraft) -> AtelierCreativeDraft) {
+        if (_creativeBusy.value || _uiState.value.isSynthesizing) return
+        _creativeDraft.update { draft -> draft?.let(transform) }
+        _creativeDraft.value?.packageDraft?.let { pkg ->
+            if (_uiState.value.previewPackage?.id == pkg.id && validateAestheticPackage(pkg).valid) {
+                _uiState.update { it.copy(previewPackage = enforceAestheticCoherence(pkg)) }
+            }
+        }
+    }
+
+    fun editCreative(transform: (AestheticPackage) -> AestheticPackage) =
+        updateCreative { it.edit(transform(it.packageDraft)) }
+
+    fun resetCreative() {
+        if (_creativeBusy.value || _uiState.value.isSynthesizing) return
+        val previous = _creativeDraft.value ?: return
+        if (_uiState.value.previewPackage?.id == previous.packageDraft.id) exitPreview()
+        _creativeDraft.value = AtelierCreativeDraft()
+        viewModelScope.launch { previous.references.forEach { container.atelierStore.deleteCreativeReference(it) } }
+    }
+
+    fun importCreativeReferences(uris: List<Uri>) {
+        if (_creativeBusy.value || _uiState.value.isSynthesizing) return
+        val draft = _creativeDraft.value ?: return
+        _creativeBusy.value = true
+        viewModelScope.launch {
+            try {
+                val remaining = AtelierCreativeDraft.REFERENCE_LIMIT - draft.references.size
+                val picked = uris.take(remaining.coerceAtLeast(0))
+                val imported = picked.mapNotNull { container.atelierStore.importCreativeReference(it) }
+                _creativeDraft.update { it?.copy(references = draft.references + imported) }
+                if (imported.size < picked.size) _uiState.update { it.copy(errorMessage = "Algunas imágenes no se pudieron importar.") }
+            } finally {
+                _creativeBusy.value = false
+            }
+        }
+    }
+
+    fun removeCreativeReference(uri: String) {
+        updateCreative { it.copy(references = it.references - uri) }
+        if (_creativeDraft.value?.references?.contains(uri) == false) {
+            viewModelScope.launch { container.atelierStore.deleteCreativeReference(uri) }
+        }
+    }
+
+    fun refreshCreativeModels() {
+        viewModelScope.launch {
+            try {
+                _creativeModels.value = container.openRouterClient.fetchLiveModels().filter {
+                    it.modalityLabel.substringAfter("->", "").contains("text", true)
+                }.sortedBy { it.name }
+                _uiState.update { it.copy(statusMessage = "${_creativeModels.value.size} modelos de texto disponibles.") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = "No se pudo cargar el catálogo de OpenRouter.") }
+            }
+        }
+    }
+
+    fun materializeCreativeResearch(dossier: AestheticResearchDossier) {
+        if (_creativeDraft.value == null || _creativeBusy.value || _uiState.value.isSynthesizing) {
+            _uiState.update { it.copy(errorMessage = "Canvas no está listo; vuelve a intentarlo.") }
+            return
+        }
+        updateCreative { it.copy(
+            brief = "Materializa '${dossier.topic}': ${dossier.visualCharacteristics}. ${dossier.aiCreativeInterpretation}".take(4000),
+            webResearch = dossier.sources.isEmpty() && SecretsConfig.isTavilyConfigured
+        ) }
+        generateCreative()
+    }
+
+    fun generateCreative() {
+        val draft = _creativeDraft.value ?: return
+        if (_creativeBusy.value || _uiState.value.isSynthesizing) return
+        if (draft.brief.isBlank() && draft.references.isEmpty()) return
+        synthesizeAestheticPackage(
+            description = draft.brief,
+            blendBaseAestheticA = null, blendBaseAestheticB = null,
+            generateConceptArt = draft.conceptArt, useWebTavily = draft.webResearch,
+            creative = draft
+        )
+    }
+
+    fun previewCreative() {
+        _creativeDraft.value?.packageDraft?.let(::startPreview)
+    }
+
+    fun saveCreative(installImmediately: Boolean, onApplied: (AestheticPackage) -> Unit = {}) {
+        if (_creativeBusy.value || _uiState.value.isSynthesizing) return
+        val draft = _creativeDraft.value ?: return
+        val pkg = enforceAestheticCoherence(draft.packageDraft)
+        val validation = validateAestheticPackage(pkg)
+        if (!validation.valid) {
+            _uiState.update { it.copy(errorMessage = validation.issues.joinToString("\n")) }
+            return
+        }
+        _creativeBusy.value = true
+        viewModelScope.launch {
+            try {
+                container.atelierStore.upsertPackage(pkg)
+                if (installImmediately) container.atelierStore.setActiveAestheticId(pkg.id)
+                // Commit the local creation and rotate to a fresh identity: Canvas cannot overwrite a saved aesthetic.
+                container.atelierStore.saveCreativeDraft(currentUserId, AtelierCreativeDraft().also { _creativeDraft.value = it })
+                if (_uiState.value.previewPackage?.id == pkg.id) exitPreview()
+                if (installImmediately) onApplied(pkg)
+                _uiState.update { it.copy(statusMessage = "${pkg.name} guardada en Mi Atelier.", errorMessage = null) }
+                draft.references.forEach { container.atelierStore.deleteCreativeReference(it) }
+                if (!currentUserId.isNullOrBlank()) {
+                    val result = container.firestoreRepo.saveAestheticPackage(
+                        aestheticId = pkg.id, name = pkg.name, subtitle = pkg.subtitle,
+                        originSummary = pkg.originSummary, visualPhilosophy = pkg.visualPhilosophy,
+                        sourceAttribution = pkg.sourceAttribution, packagePayloadJson = pkg.toJsonString(),
+                        installed = installImmediately, published = false, favorite = false
+                    )
+                    if (result.isSuccess && installImmediately) container.firestoreRepo.updateActiveAesthetic(pkg.id)
+                    if (result.isFailure) _uiState.update { it.copy(errorMessage = "Guardado local; sincronización en la nube pendiente.") }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = "No se completó el guardado. Revisa Mi Atelier antes de reintentar.") }
+            } finally {
+                _creativeBusy.value = false
+            }
+        }
+    }
 
     private var lastUndoPushMs = 0L
 
@@ -145,7 +306,6 @@ class AtelierViewModel(
         _uiState.update {
             it.copy(
                 previewPackage = coherent,
-                editingPackage = coherent,
                 statusMessage = "Vista previa activa: ${coherent.name}"
             )
         }
@@ -197,6 +357,10 @@ class AtelierViewModel(
     }
 
     fun installAesthetic(pkg: AestheticPackage, onApplied: (AestheticPackage) -> Unit = {}) {
+        if (_creativeDraft.value?.packageDraft?.id == pkg.id) {
+            saveCreative(true, onApplied)
+            return
+        }
         val coherent = enforceAestheticCoherence(pkg)
         val validation = validateAestheticPackage(coherent)
         if (!validation.valid) {
@@ -299,6 +463,7 @@ class AtelierViewModel(
     }
 
     private suspend fun attachPendingConceptArtIfNeeded(pkg: AestheticPackage): AestheticPackage {
+        if (_uiState.value.editingPackage.id != pkg.id) return pkg
         val bmp = _uiState.value.conceptArtworkBitmap ?: return pkg
         if (pkg.customWallpaperUri.isNotBlank()) return pkg
         val targetId = pkg.id.ifBlank { "custom_${System.currentTimeMillis()}" }
@@ -443,7 +608,7 @@ class AtelierViewModel(
                         appendLine("Fuentes reales recuperadas por Tavily (Aesthetics Wiki / web):")
                         appendLine(lookup.webContext)
                     }
-                    if (_uiState.value.referenceImages.isNotEmpty()) {
+                    if (references.isNotEmpty()) {
                         appendLine("El usuario adjuntó imágenes de referencia visual; analiza su composición, materiales, colores, tipografía, iluminación y jerarquía.")
                     }
                     appendLine("Distingue claramente entre información histórica documentada ('documentedOrigins') e interpretación creativa para una app móvil ('aiCreativeInterpretation').")
@@ -526,10 +691,13 @@ class AtelierViewModel(
         blendBaseAestheticB: AestheticPackage?,
         generateConceptArt: Boolean,
         enforceCoherence: Boolean = true,
-        useWebTavily: Boolean = SecretsConfig.isTavilyConfigured
+        useWebTavily: Boolean = SecretsConfig.isTavilyConfigured,
+        creative: AtelierCreativeDraft? = null
     ) {
+        if (_uiState.value.isSynthesizing || _creativeBusy.value) return
         val clean = description.trim()
-        if (clean.isBlank() && _uiState.value.referenceImages.isEmpty()) return
+        if (clean.isBlank() && (creative?.references?.isEmpty() ?: _uiState.value.referenceImages.isEmpty())) return
+        _uiState.update { it.copy(isSynthesizing = true) }
 
         viewModelScope.launch {
             _uiState.update {
@@ -541,10 +709,16 @@ class AtelierViewModel(
                     } else {
                         "Sintetizando transformación estética en 10 dimensiones..."
                     },
-                    conceptArtworkBitmap = null
+                    conceptArtworkBitmap = if (creative == null) null else it.conceptArtworkBitmap
                 )
             }
-            val newId = "custom_${System.currentTimeMillis()}"
+            var loadedReferences: List<Bitmap> = emptyList()
+            try {
+            val references = if (creative != null) {
+                container.atelierStore.readCreativeReferences(creative.references).also { loadedReferences = it }
+            } else _uiState.value.referenceImages
+            require(clean.isNotBlank() || references.isNotEmpty()) { "No se pudieron leer las referencias." }
+            val newId = creative?.packageDraft?.id ?: "custom_${System.currentTimeMillis()}"
             var usedLocalFallback = false
             var synthesisErrorMsg: String? = null
             var usedSources: List<TavilySource> = emptyList()
@@ -670,7 +844,7 @@ class AtelierViewModel(
                 )
 
                 val prompt = buildString {
-                    appendLine("Diseña una transformación estética integral y fiel en 10 dimensiones para la app móvil ORBIT.")
+                    appendLine(if (creative != null) "Crea una estética original desde cero en 10 dimensiones para la app móvil ORBIT, sin fusionar ni refinar estéticas existentes." else "Diseña una transformación estética integral y fiel en 10 dimensiones para la app móvil ORBIT.")
                     if (clean.isNotBlank()) appendLine("Instrucción del usuario: \"$clean\"")
                     if (blendBaseAestheticA != null) {
                         appendLine("Base A: ${blendBaseAestheticA.name} (${blendBaseAestheticA.subtitle} · material=${blendBaseAestheticA.surfaceTreatment.name} · fuente=${blendBaseAestheticA.typography.displayFont.name})")
@@ -681,12 +855,12 @@ class AtelierViewModel(
                     if (tavilyWebContext.isNotBlank()) {
                         appendLine("Investigación web real obtenida con Tavily (usa estos colores, materiales, tipografía, referentes e historia reales):")
                         appendLine(tavilyWebContext)
-                    } else {
+                    } else if (creative == null) {
                         _uiState.value.researchDossier?.let { d ->
                             appendLine("Contexto investigado de '${d.topic}': ${d.visualCharacteristics} | ${d.designPhilosophy}")
                         }
                     }
-                    if (_uiState.value.referenceImages.isNotEmpty()) {
+                    if (references.isNotEmpty()) {
                         appendLine("Analiza las imágenes adjuntas (colores exactos, materiales, tipografía, iluminación, composición) e intégralas en el sistema visual.")
                     }
                     appendLine()
@@ -711,11 +885,21 @@ class AtelierViewModel(
                     appendLine("IMPORTANTE: Diferencia radicalmente esta estética en paleta, tipografía, frameStyle, textura, bordes y layout según lo investigado.")
                 }
 
-                val jsonStr = container.geminiAi.generateStructuredJson(
-                    prompt = prompt,
-                    schema = schema,
-                    attachedBitmaps = _uiState.value.referenceImages,
-                    maxTokens = 8192
+                val jsonStr = if (creative != null && creative.modelId.isNotBlank()) {
+                    val model = container.openRouterClient.resolveTextModel(creative.modelId)
+                    require(references.isEmpty() || model.supportsVision) { "El modelo elegido no admite imágenes." }
+                    val response = container.openRouterClient.chatCompletionWithOptionalTavilyTool(
+                        model = model, history = emptyList(), userPrompt = prompt,
+                        attachedBitmaps = references, temperature = 0.6, maxTokens = 8192,
+                        allowAutonomousTavilyTool = false, canAffordSearchTokens = { false },
+                        onToolStatus = {}, systemPrompt = "Diseñador de Atelier. Devuelve exclusivamente un objeto JSON válido."
+                    ).content
+                    val first = response.indexOf('{')
+                    val last = response.lastIndexOf('}')
+                    require(first >= 0 && last > first) { "El modelo no devolvió JSON." }
+                    JSONObject(response.substring(first, last + 1)).toString()
+                } else container.geminiAi.generateStructuredJson(
+                    prompt = prompt, schema = schema, attachedBitmaps = references, maxTokens = 8192
                 )
                 val parsed = parseSynthesizedPackageJson(
                     jsonStr = jsonStr,
@@ -736,6 +920,7 @@ class AtelierViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.w("AtelierVM", "AI synthesis failed, using guaranteed deterministic local synthesizer", e)
+                if (creative != null && creative.modelId.isNotBlank()) throw e
                 usedLocalFallback = true
                 synthesisErrorMsg = e.localizedMessage
                 buildDeterministicFallbackPackage(clean, blendBaseAestheticA, blendBaseAestheticB, newId)
@@ -752,14 +937,26 @@ class AtelierViewModel(
                     )
                 }.getOrNull()
                 if (art != null) {
-                    val savedArtUri = container.atelierStore.persistConceptArtwork(pkg.id, art)
+                    val artId = if (creative != null) "creative_art_${java.util.UUID.randomUUID()}" else pkg.id
+                    val savedArtUri = container.atelierStore.persistConceptArtwork(artId, art)
                     if (!savedArtUri.isNullOrBlank()) {
                         pkg = pkg.copy(customWallpaperUri = savedArtUri)
                     }
                 }
             }
 
-            _uiState.update { state ->
+            if (creative != null) {
+                val generated = pkg.copy(
+                    id = creative.packageDraft.id, isBuiltIn = false,
+                    sourceAttribution = if (usedLocalFallback) "Atelier · síntesis local" else "Atelier · ${creative.modelId.ifBlank { "Gemini" }}${if (usedSources.isNotEmpty()) " · Tavily (${usedSources.size})" else ""}"
+                )
+                _creativeDraft.update { draft -> draft?.edit(generated) }
+                if (_uiState.value.previewPackage?.id == generated.id) startPreview(generated)
+                _uiState.update { it.copy(
+                    statusMessage = if (usedLocalFallback) "Propuesta local aproximada (Gemini no disponible)." else "Nueva propuesta en Canvas: ${generated.name}",
+                    errorMessage = if (usedLocalFallback) synthesisErrorMsg else null
+                ) }
+            } else _uiState.update { state ->
                 val nextUndo = (listOf(state.editingPackage) + state.undoStack).take(15)
                 state.copy(
                     isSynthesizing = false,
@@ -778,6 +975,14 @@ class AtelierViewModel(
                         else -> "Transformación lista y previsualizada: '${pkg.name}'."
                     }
                 )
+            }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = "No se pudo generar la estética. Comprueba el modelo, sus capacidades, las llaves y la conexión.") }
+            } finally {
+                loadedReferences.forEach { it.recycle() }
+                _uiState.update { it.copy(isSynthesizing = false) }
             }
         }
     }
@@ -1038,3 +1243,4 @@ class AtelierViewModel(
             }
     }
 }
+
