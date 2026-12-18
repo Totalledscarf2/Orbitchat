@@ -334,7 +334,16 @@ internal fun WorkflowsScreen(owner: String, onBack: () -> Unit, modifier: Modifi
                     dao.invalidate(id, n.id)
                     graph = newPlan; editor = null; reload()
                 }
-            })
+            }, onRemove = if (plan.nodes.size > 1 && plan.nodes.any { it.id == n.id } &&
+                plan.nodes.none { n.id in it.after }) {
+                {
+                    task {
+                        dao.invalidate(id, n.id)
+                        graph = plan.copy(nodes = plan.nodes.filterNot { it.id == n.id })
+                        editor = null; reload()
+                    }
+                }
+            } else null)
         }
     }
 }
@@ -360,7 +369,7 @@ private fun VaultDialog(env: WorkspaceEnv, dismiss: () -> Unit, save: (WorkflowK
 }
 
 @Composable
-private fun NodeDialog(node: Node, plan: Plan, dismiss: () -> Unit, onSave: (Node) -> Unit) {
+private fun NodeDialog(node: Node, plan: Plan, dismiss: () -> Unit, onSave: (Node) -> Unit, onRemove: (() -> Unit)?) {
     var title by remember { mutableStateOf(node.title) }
     var stage by remember { mutableStateOf(node.stage) }
     var instruction by remember { mutableStateOf(node.instruction) }
@@ -384,7 +393,9 @@ private fun NodeDialog(node: Node, plan: Plan, dismiss: () -> Unit, onSave: (Nod
                     }
                 }
                 if (type == Block.TRANSFORM) {
-                    Text("Transformaciones locales sin red ni acceso a archivos.")
+                    Text("Transformaciones locales sin red ni acceso a archivos. Combina operaciones en un script JSON.")
+                    OutlinedTextField(instruction, { instruction = it.take(2000) },
+                        label = { Text("Script JSON") }, placeholder = { Text("[\"TRIM\", \"JSON_TEXT\"]") })
                     Transform.values().forEach {
                         FilterChip(instruction == it.name, onClick = { instruction = it.name }, label = { Text(it.name) })
                     }
@@ -404,9 +415,13 @@ private fun NodeDialog(node: Node, plan: Plan, dismiss: () -> Unit, onSave: (Nod
                 }
             }
         }, confirmButton = {
-            Button(enabled = title.isNotBlank() && stage.isNotBlank() && instruction.isNotBlank(), onClick = {
+            Button(enabled = title.isNotBlank() && stage.isNotBlank() && instruction.isNotBlank() &&
+                (type != Block.TRANSFORM || validTransform(instruction.trim())), onClick = {
                 onSave(node.copy(title = title.trim(), stage = stage.trim(), block = type,
                     instruction = instruction.trim(), after = deps.toList(), model = node.model.takeIf { type == Block.MODEL }.orEmpty()))
             }) { Text("Aplicar") }
-        }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancelar") } })
+        }, dismissButton = {
+            if (onRemove != null) TextButton(onClick = onRemove) { Text("Quitar paso") }
+            TextButton(onClick = dismiss) { Text("Cancelar") }
+        })
 }

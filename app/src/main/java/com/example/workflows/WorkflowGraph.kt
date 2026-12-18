@@ -30,7 +30,7 @@ internal data class Plan(val title: String, val nodes: List<Node>) {
             n.after.size <= 12 && n.after.distinct().size == n.after.size &&
             n.after.all { it in ids && it != n.id } &&
             n.title.isNotBlank() && n.stage.isNotBlank() && n.instruction.isNotBlank() &&
-            (n.block != Block.TRANSFORM || Transform.values().any { it.name == n.instruction })
+            (n.block != Block.TRANSFORM || runCatching { parseTransform(n.instruction) }.isSuccess)
         }) { "Hay un paso, una conexión o una transformación no válida." }
         val done = linkedMapOf<String, Node>()
         while (done.size < nodes.size) {
@@ -100,13 +100,7 @@ internal class WorkflowRun {
                     Block.MODEL -> model(node, input)
                     Block.SEARCH -> StepValue(search((node.instruction + "\n" + input.take(240)).take(480)))
                     Block.CONDITION -> StepValue(input, input.contains(node.instruction, ignoreCase = true))
-                    Block.TRANSFORM -> StepValue(when (Transform.valueOf(node.instruction)) {
-                        Transform.TRIM -> input.trim()
-                        Transform.UPPERCASE -> input.uppercase(java.util.Locale.ROOT)
-                        Transform.LOWERCASE -> input.lowercase(java.util.Locale.ROOT)
-                        Transform.NONEMPTY_LINES -> input.lines().map(String::trim).filter(String::isNotEmpty).joinToString("\n")
-                        Transform.JSON_TEXT -> JSONObject().put("text", input).toString()
-                    })
+                    Block.TRANSFORM -> StepValue(applyTransform(node.instruction, input))
                 }
                 val bounded = value.copy(text = value.text.take(20_000))
                 values[node.id] = bounded
@@ -125,3 +119,40 @@ internal class WorkflowRun {
 internal fun requireExactModel(requested: String, returned: String?) {
     require(returned == requested) { "OpenRouter no confirmó el modelo exacto seleccionado." }
 }
+
+private data class TransformCommand(val op: String, val find: String = "", val with: String = "")
+
+private fun parseTransform(source: String): List<TransformCommand> {
+    if (Transform.values().any { it.name == source }) return listOf(TransformCommand(source))
+    val list = JSONArray(source)
+    require(list.length() in 1..8)
+    return (0 until list.length()).map { i ->
+        val item = list.get(i)
+        if (item is String) {
+            require(Transform.values().any { it.name == item })
+            TransformCommand(item)
+        } else {
+            val obj = list.getJSONObject(i)
+            require(obj.getString("op") == "REPLACE")
+            val find = obj.getString("find")
+            val with = obj.getString("with")
+            require(find.isNotEmpty() && find.length <= 120 && with.length <= 120)
+            TransformCommand("REPLACE", find, with)
+        }
+    }
+}
+
+internal fun validTransform(source: String): Boolean = runCatching { parseTransform(source) }.isSuccess
+
+internal fun applyTransform(source: String, input: String): String =
+    parseTransform(source).fold(input.take(20_000)) { value, step ->
+        when (step.op) {
+            "TRIM" -> value.trim()
+            "UPPERCASE" -> value.uppercase(java.util.Locale.ROOT)
+            "LOWERCASE" -> value.lowercase(java.util.Locale.ROOT)
+            "NONEMPTY_LINES" -> value.lines().map(String::trim).filter(String::isNotEmpty).joinToString("\n")
+            "JSON_TEXT" -> JSONObject().put("text", value).toString()
+            "REPLACE" -> value.replace(step.find, step.with)
+            else -> error("Transformación no permitida.")
+        }.take(20_000)
+    }

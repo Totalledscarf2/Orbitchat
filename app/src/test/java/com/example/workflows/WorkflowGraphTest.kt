@@ -50,6 +50,10 @@ class WorkflowGraphTest {
             model = { _, _ -> fail("No debería llamar al modelo"); StepValue("") }, search = { "" },
             record = { _, value, _ -> assertFalse(value!!.route) })
     }
+    @Test fun transformsWithRestrictedScript() {
+        assertEquals("B", applyTransform("""["TRIM",{"op":"REPLACE","find":"a","with":"b"},"UPPERCASE"]""", " a "))
+        assertFalse(validTransform("""[{"op":"HTTP","url":"https://example.com"}]"""))
+    }
     @Test fun rejectsSilentModelSubstitution() {
         requireExactModel("vendor/writer", "vendor/writer")
         assertThrows(IllegalArgumentException::class.java) { requireExactModel("vendor/writer", "vendor/other") }

@@ -21,8 +21,8 @@ fun OrbitModelPicker(
     textOnly: Boolean = false,
     enabled: Boolean = true,
     dialogOnly: Boolean = false,
-    onDismiss: () -> Unit = {},
-    allowNativeGemini: Boolean = true
+    allowNativeGemini: Boolean = true,
+    onDismiss: () -> Unit = {}
 ) {
     val prefs = LocalContext.current.applicationContext.getSharedPreferences("orbit_model_picker", Context.MODE_PRIVATE)
     var favorites by remember { mutableStateOf(prefs.getStringSet("favorites", emptySet())?.toSet().orEmpty()) }
