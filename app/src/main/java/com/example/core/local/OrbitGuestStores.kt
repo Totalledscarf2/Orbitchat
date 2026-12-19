@@ -319,7 +319,8 @@ class IntelligenceLocalStore(context: Context) {
         hasAttachment: Boolean,
         tokensDelta: Long,
         costDeltaUsd: Double,
-        responseModelId: String = modelId
+        responseModelId: String = modelId,
+        replaceAssistantId: String? = null
     ) {
         val msg = IntelligenceMessage(
             id = "msg_${System.currentTimeMillis()}_${(100..999).random()}",
@@ -336,7 +337,15 @@ class IntelligenceLocalStore(context: Context) {
         )
         appContext.intelligenceDataStore.edit { prefs ->
             val currentMsgs = parseMessages(prefs[keyMessages])
-            val updatedMsgs = (currentMsgs + (conversationId to msg)).takeLast(400)
+            val updatedMsgs = if (replaceAssistantId == null) {
+                (currentMsgs + (conversationId to msg)).takeLast(400)
+            } else {
+                val idx = currentMsgs.indexOfFirst { (cid, item) ->
+                    cid == conversationId && item.id == replaceAssistantId && item.role == "assistant"
+                }
+                check(role == "assistant" && idx >= 0) { "La respuesta original ya no está disponible." }
+                currentMsgs.toMutableList().apply { this[idx] = conversationId to msg }
+            }
             prefs[keyMessages] = JSONArray(updatedMsgs.map { (cid, m) -> msgToJson(cid, m) }).toString()
 
             val currentConvs = parseConversations(prefs[keyConversations])
@@ -347,7 +356,7 @@ class IntelligenceLocalStore(context: Context) {
                         modelName = modelName,
                         provider = provider,
                         lastMessagePreview = content.take(140),
-                        messageCount = c.messageCount + 1L,
+                        messageCount = c.messageCount + if (replaceAssistantId == null) 1L else 0L,
                         totalTokensUsed = c.totalTokensUsed + tokensDelta,
                         estimatedCostUsd = c.estimatedCostUsd + costDeltaUsd
                     )

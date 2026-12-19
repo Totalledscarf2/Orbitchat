@@ -199,7 +199,7 @@ class OpenRouterClient(
                 put("content", resolvedSystemPrompt)
             }
         )
-        history.takeLast(14).forEach { (role, text) ->
+        history.takeLast(180).forEach { (role, text) ->
             messages.put(JSONObject().apply {
                 put("role", if (role == "assistant") "assistant" else "user")
                 put("content", text)

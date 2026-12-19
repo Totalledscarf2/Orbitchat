@@ -297,16 +297,14 @@ class OrbitFirestoreRepository private constructor(
         hasAttachment: Boolean,
         tokensDelta: Long,
         costDeltaUsd: Double,
-        responseModelId: String = modelId
+        responseModelId: String = modelId,
+        replaceAssistantId: String? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
         val convRef = db.collection("users").document(uid).collection("conversations").document(conversationId)
         val msgRef = convRef.collection("messages").document()
         return try {
-            db.runBatch { batch ->
-                batch.set(
-                    msgRef,
-                    mapOf(
+            val message = mapOf(
                         "userId" to uid,
                         "role" to role,
                         "content" to content.take(50000).ifBlank { "(vacío)" },
@@ -319,22 +317,34 @@ class OrbitFirestoreRepository private constructor(
                         "hasAttachment" to hasAttachment,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                batch.update(
-                    convRef,
-                    mapOf(
+            )
+            val updates = mapOf(
                         "modelId" to modelId.take(120),
                         "modelName" to modelName.take(120),
                         "provider" to provider,
                         "lastMessagePreview" to content.replace('\n', ' ').take(280),
-                        "messageCount" to FieldValue.increment(1L),
+                        "messageCount" to FieldValue.increment(if (replaceAssistantId == null) 1L else 0L),
                         "totalTokensUsed" to FieldValue.increment(tokensDelta.coerceAtLeast(0L)),
                         "estimatedCostUsd" to FieldValue.increment(costDeltaUsd.coerceAtLeast(0.0)),
                         "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            }.await()
+            )
+            if (replaceAssistantId == null) {
+                db.runBatch { batch ->
+                    batch.set(msgRef, message)
+                    batch.update(convRef, updates)
+                }.await()
+            } else {
+                check(role == "assistant")
+                val previousRef = convRef.collection("messages").document(replaceAssistantId)
+                db.runTransaction { transaction ->
+                    check(transaction.get(previousRef).getString("role") == "assistant") {
+                        "La respuesta original ya no está disponible."
+                    }
+                    transaction.set(msgRef, message)
+                    transaction.delete(previousRef)
+                    transaction.update(convRef, updates)
+                }.await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

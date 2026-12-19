@@ -29,6 +29,8 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -551,7 +553,7 @@ class IntelligenceViewModel(
         }
 
         val (explicitMode, cleanQuery) = detectCommandPreview(lastUserMsg.content)
-        val historyWithoutTail = messages.take(messages.indexOfLast { it.id == lastUserMsg.id }.coerceAtLeast(0)).takeLast(12).map { it.role to it.content }
+        val historyWithoutTail = messages.take(messages.indexOfLast { it.id == lastUserMsg.id }.coerceAtLeast(0)).map { it.role to it.content }
 
         generationJob?.cancel()
         generationJob = viewModelScope.launch {
@@ -565,15 +567,6 @@ class IntelligenceViewModel(
                     pipelineStatus = "Regenerando respuesta con ${model.name}..."
                 )
             }
-            if (lastAssistantToReplace != null) {
-                if (state.temporaryChat) {
-                    temporaryMessages.update { list -> list.filterNot { it.id == lastAssistantToReplace.id } }
-                } else if (currentUserId.isNullOrBlank()) {
-                    container.intelligenceStore.deleteMessage(convId, lastAssistantToReplace.id)
-                } else {
-                    container.firestoreRepo.deleteMessage(convId, lastAssistantToReplace.id)
-                }
-            }
             executeAssistantTurn(
                 convId = convId,
                 trimmedUserPrompt = lastUserMsg.content,
@@ -583,6 +576,7 @@ class IntelligenceViewModel(
                 bitmaps = emptyList(),
                 documents = emptyList(),
                 historyPairs = historyWithoutTail,
+                replaceAssistantId = lastAssistantToReplace?.id,
                 temperature = state.temperature,
                 maxTokens = state.maxTokens,
                 autonomousSearchEnabled = state.autonomousSearchEnabled && !state.temporaryChat
@@ -831,7 +825,7 @@ class IntelligenceViewModel(
                 }
 
                 // Capture history before persisting the new user turn, to avoid duplicate prompts.
-                val historyPairs = (if (state.temporaryChat) temporaryMessages.value else if (state.activeConversationId == null) emptyList() else activeMessages.value).takeLast(12).map { it.role to it.content }
+                val historyPairs = (if (state.temporaryChat) temporaryMessages.value else if (state.activeConversationId == null) emptyList() else activeMessages.value).map { it.role to it.content }
                 // Persist user message immediately
                 if (state.temporaryChat) {
                     addTemporaryMessage("user", displayMessage, model.id)
@@ -912,7 +906,8 @@ class IntelligenceViewModel(
         maxTokens: Int,
         autonomousSearchEnabled: Boolean,
         expectedInitialTitle: String? = null,
-        titleModelId: String = ""
+        titleModelId: String = "",
+        replaceAssistantId: String? = null
     ) {
         val temporary = convId == TEMPORARY_CONVERSATION_ID
         try {
@@ -979,11 +974,15 @@ class IntelligenceViewModel(
                 isSingulus = false
             )
 
+            val context = budgetHistory(
+                historyPairs, model.contextLength, maxTokens,
+                (enrichedPrompt + composedSystemPrompt).encodeToByteArray().size, bitmaps.size + documents.size
+            )
             if (model.provider == "firebase_ai") {
                 container.geminiAi.streamChat(
                     modelId = model.id,
                     systemPrompt = composedSystemPrompt,
-                    history = historyPairs,
+                    history = context,
                     userMessage = enrichedPrompt,
                     attachedBitmaps = bitmaps,
                     attachedDocuments = documents,
@@ -999,7 +998,7 @@ class IntelligenceViewModel(
                 val remaining = profileState.value?.searchTokensRemaining ?: 0L
                 val result = container.openRouterClient.chatCompletionWithOptionalTavilyTool(
                     model = model,
-                    history = historyPairs,
+                    history = context,
                     userPrompt = enrichedPrompt,
                     attachedBitmaps = bitmaps,
                     attachedDocuments = documents,
@@ -1031,11 +1030,13 @@ class IntelligenceViewModel(
                 }
             }
 
+            check(finalReply.isNotBlank()) { "El modelo no devolvió una respuesta." }
+            currentCoroutineContext().ensureActive()
             val sourcesJson = encodeSourcesJson(tavilyExec?.sources.orEmpty())
             val finalMode = tavilyExec?.mode?.firestoreMode ?: "none"
 
             if (temporary) {
-                addTemporaryMessage("assistant", finalReply, actualModelId, tokensDelta, costDelta)
+                addTemporaryMessage("assistant", finalReply, actualModelId, tokensDelta, costDelta, replaceAssistantId)
             } else if (currentUserId.isNullOrBlank()) {
                 container.intelligenceStore.appendMessage(
                     conversationId = convId,
@@ -1050,7 +1051,8 @@ class IntelligenceViewModel(
                     hasAttachment = false,
                     tokensDelta = tokensDelta,
                     costDeltaUsd = costDelta,
-                    responseModelId = actualModelId
+                    responseModelId = actualModelId,
+                    replaceAssistantId = replaceAssistantId
                 )
             } else {
                 container.firestoreRepo.appendMessageAndUpdateConversation(
@@ -1066,7 +1068,8 @@ class IntelligenceViewModel(
                     hasAttachment = false,
                     tokensDelta = tokensDelta,
                     costDeltaUsd = costDelta,
-                    responseModelId = actualModelId
+                    responseModelId = actualModelId,
+                    replaceAssistantId = replaceAssistantId
                 ).getOrThrow()
             }
 
@@ -1124,8 +1127,13 @@ class IntelligenceViewModel(
         }
     }
 
-    private fun addTemporaryMessage(role: String, content: String, modelId: String, tokens: Long = 0, cost: Double = 0.0) {
-        temporaryMessages.update { it + IntelligenceMessage(id = java.util.UUID.randomUUID().toString(), role = role, content = content, modelId = modelId, usageTokens = tokens, usageCostUsd = cost) }
+    private fun addTemporaryMessage(
+        role: String, content: String, modelId: String, tokens: Long = 0, cost: Double = 0.0,
+        replaceAssistantId: String? = null
+    ) {
+        val message = IntelligenceMessage(id = java.util.UUID.randomUUID().toString(), role = role,
+            content = content, modelId = modelId, usageTokens = tokens, usageCostUsd = cost)
+        temporaryMessages.update { replaceOrAppendAssistant(it, replaceAssistantId, message) }
     }
 
     fun branchFromMessage(messageId: String, onReady: (String) -> Unit) {
