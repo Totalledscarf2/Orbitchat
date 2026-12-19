@@ -1359,6 +1359,31 @@ class OrbitFirestoreRepository private constructor(
             Result.failure(e)
         }
     }
+    suspend fun submitAtelierGallery(id: String, payload: String): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        require(id.matches(Regex("[a-zA-Z0-9_-]{1,100}")) && payload.length <= 90000)
+        db.collection("atelier_gallery").document(id).set(mapOf(
+            "owner" to uid, "status" to "pending", "payload" to payload,
+            "createdAt" to FieldValue.serverTimestamp()
+        )).await()
+        Unit
+    }
+
+    suspend fun fetchAtelierGallery(): Result<List<AtelierGalleryEntry>> = runCatching {
+        requireUserId()
+        db.collection("atelier_gallery").whereEqualTo("status", "approved").limit(100).get().await()
+            .documents.mapNotNull { doc ->
+                doc.getString("payload")?.let { AtelierGalleryEntry(doc.id, it) }
+            }
+    }
+
+    suspend fun rateAtelierGallery(id: String, stars: Int): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        require(stars in 1..5 && id.matches(Regex("[a-zA-Z0-9_-]{1,100}")))
+        db.collection("atelier_gallery").document(id).collection("ratings").document(uid)
+            .set(mapOf("stars" to stars)).await()
+        Unit
+    }
 }
 
 private fun OrbitCodeAppDoc.toOrbitCodeApp(): com.example.core.local.OrbitCodeApp? {
@@ -1444,5 +1469,10 @@ private fun PosterCollectionDoc.toPosterCollection(): com.example.posters.Poster
         createdAtMillis = if (createdAtMillis > 0L) createdAtMillis else fallbackCreated,
         updatedAtMillis = if (updatedAtMillis > 0L) updatedAtMillis else fallbackUpdated
     )
+
+
 }
 
+
+
+data class AtelierGalleryEntry(val id: String, val payload: String)

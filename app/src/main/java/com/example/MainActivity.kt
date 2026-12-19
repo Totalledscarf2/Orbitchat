@@ -44,6 +44,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.atelier.AtelierTransformationScreen
 import com.example.atelier.AtelierScreen
 import com.example.atelier.AtelierViewModel
 import com.example.atelier.LocalOrbitAesthetic
@@ -424,7 +425,30 @@ private fun OrbitEcosystemApp(
                                             postersViewModel.startNewPosterWithAesthetic(pkg)
                                             navigateToRoute(ROUTE_POSTERS)
                                         },
-                                        onOpenCustomization = { navigateToRoute(ROUTE_CUSTOMIZATION) }
+                                        onOpenCustomization = { navigateToRoute(ROUTE_CUSTOMIZATION) },
+                                        onOpenCodeStudio = { pkg -> codeStudioViewModel.receiveAtelierHandoff(pkg); navigateToRoute(ROUTE_INTELLIGENCE) },
+                                        onOpenTransformation = { pkg ->
+                                            atelierViewModel.loadIntoCustomizer(pkg)
+                                            navigateToRoute("atelier_transformation")
+                                        }
+                                    )
+                                }
+                            }
+                            composable("atelier_transformation") {
+                                OrbitPillarScope(override = effectiveProfile.atelier.override) {
+                                    AtelierTransformationScreen(
+                                        viewModel = atelierViewModel,
+                                        onBack = { atelierViewModel.exitPreview(); navigateToRoute(ROUTE_ATELIER) },
+                                        onJumpToHomePreview = { navigateToRoute(ROUTE_HOME) },
+                                        onApplied = { customizationViewModel.applyAestheticPackage(it) },
+                                        onWallpaper = { pkg ->
+                                            wallpapersViewModel.selectAesthetic(pkg, loadStarterIfEmptyOrRequested = true)
+                                            navigateToRoute(ROUTE_WALLPAPERS)
+                                        },
+                                        onPoster = { pkg ->
+                                            postersViewModel.startNewPosterWithAesthetic(pkg)
+                                            navigateToRoute(ROUTE_POSTERS)
+                                        }
                                     )
                                 }
                             }
@@ -544,3 +568,5 @@ private fun OrbitEcosystemApp(
         }
     }
 }
+
+

@@ -489,3 +489,49 @@ test("Atelier posters and poster_collections enforce ownership and schema", asyn
     bobDb.collection("users").doc(ALICE_UID).collection("poster_collections").get()
   );
 });
+
+
+test("Code Studio v2 restricts immutable chunks and project heads to the owner", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const hash = "a".repeat(64);
+  const head = alice.collection("users").doc(ALICE_UID).collection("code_apps_v2").doc("app_v2");
+  const foreign = bob.collection("users").doc(ALICE_UID).collection("code_apps_v2").doc("app_v2");
+  const chunk = head.collection("chunks").doc(hash + "_0");
+  await assertSucceeds(chunk.set({ payload: "YWJj" }));
+  await assertFails(chunk.set({ payload: "changed" }));
+  await assertSucceeds(chunk.set({ payload: "YWJj" }));
+  await assertFails(foreign.collection("chunks").doc(hash + "_0").get());
+  const data = {
+    userId: ALICE_UID, hash, count: 1, deleted: false,
+    legacyBase: null, previousToken: null, updatedAt: new Date(Date.now() - 1000),
+  };
+  await assertSucceeds(head.set(data));
+  await assertFails(foreign.get());
+  await assertFails(foreign.set(data));
+  await assertFails(head.update({ count: 129 }));
+  await assertFails(head.delete());
+  await assertSucceeds(head.update({
+    hash: "", count: 0, deleted: true, previousToken: "v2:" + hash,
+  }));
+});
+
+test("Atelier gallery requires moderation and isolates ratings", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  await assertFails(alice.collection("atelier_gallery").doc("forged").set({
+    owner: ALICE_UID, status: "approved", payload: "{}", createdAt: new Date()
+  }));
+  await assertFails(unauth.collection("atelier_gallery").where("status", "==", "approved").get());
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    await ctx.firestore().collection("atelier_gallery").doc("approved").set({
+      owner: ALICE_UID, status: "approved", payload: "{}"
+    });
+  });
+  await assertSucceeds(bob.collection("atelier_gallery").where("status", "==", "approved").get());
+  await assertFails(bob.collection("atelier_gallery").doc("approved").update({ status: "pending" }));
+  await assertSucceeds(bob.collection("atelier_gallery").doc("approved").collection("ratings").doc(BOB_UID).set({ stars: 4 }));
+  await assertFails(bob.collection("atelier_gallery").doc("approved").collection("ratings").doc(ALICE_UID).set({ stars: 5 }));
+  await assertFails(bob.collection("atelier_gallery").doc("approved").collection("ratings").doc(BOB_UID).set({ stars: 6 }));
+});

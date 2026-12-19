@@ -2,16 +2,20 @@ package com.example.core.local
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.atelier.AtelierCollection
+import com.example.atelier.AtelierCreativeDraft
 import com.example.atelier.AestheticPackage
 import com.example.core.firebase.IntelligenceConversation
 import com.example.core.firebase.IntelligenceMessage
 import com.example.core.firebase.SingulusIdentity
 import com.example.core.firebase.SingulusMemory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -52,7 +56,7 @@ class AtelierLocalStore(private val context: Context) {
     suspend fun upsertPackage(pkg: AestheticPackage) {
         appContext.atelierDataStore.edit { prefs ->
             val current = parsePackages(prefs[keySavedPackages])
-            val updated = (listOf(pkg) + current.filterNot { it.id == pkg.id }).take(40)
+            val updated = listOf(pkg) + current.filterNot { it.id == pkg.id }
             prefs[keySavedPackages] = JSONArray(updated.map { it.toJsonString() }).toString()
         }
     }
@@ -78,6 +82,71 @@ class AtelierLocalStore(private val context: Context) {
             }
             Uri.fromFile(file).toString()
         }.getOrNull()
+    }
+
+    suspend fun loadAtelierCollection(owner: String?): AtelierCollection =
+        AtelierCollection.decode(appContext.atelierDataStore.data.first()[
+            stringPreferencesKey("collection_" + (owner ?: "guest"))
+        ].orEmpty())
+
+    suspend fun saveAtelierCollection(owner: String?, collection: AtelierCollection) {
+        appContext.atelierDataStore.edit {
+            it[stringPreferencesKey("collection_" + (owner ?: "guest"))] = collection.encode()
+        }
+    }
+
+    private fun creativeKey(owner: String?) = stringPreferencesKey(
+        "creative_draft_" + (owner ?: "guest")
+    )
+
+    suspend fun loadCreativeDraft(owner: String?): AtelierCreativeDraft? =
+        appContext.atelierDataStore.data.first()[creativeKey(owner)]?.let { AtelierCreativeDraft.decode(it) }
+
+    suspend fun saveCreativeDraft(owner: String?, draft: AtelierCreativeDraft) {
+        appContext.atelierDataStore.edit { it[creativeKey(owner)] = draft.encode() }
+    }
+
+    // Downsample before allocating bitmap memory; retain only app-private JPEG references.
+    suspend fun importCreativeReference(uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = appContext.contentResolver
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            require(bounds.outWidth > 0 && bounds.outHeight > 0)
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1280) sample *= 2
+            val bitmap = resolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            } ?: error("Imagen no compatible")
+            val dir = File(appContext.filesDir, "atelier_references").apply { mkdirs() }
+            val file = File(dir, "${java.util.UUID.randomUUID()}.jpg")
+            try {
+                FileOutputStream(file).use { require(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it)) }
+                Uri.fromFile(file).toString()
+            } catch (e: Exception) {
+                file.delete()
+                throw e
+            } finally {
+                bitmap.recycle()
+            }
+        }.getOrNull()
+    }
+
+    private fun creativeReferenceFile(uri: String): File? {
+        val path = Uri.parse(uri).path ?: return null
+        val file = File(path).canonicalFile
+        val directory = File(appContext.filesDir, "atelier_references").canonicalFile
+        return file.takeIf { it.parentFile == directory && it.extension == "jpg" }
+    }
+
+    suspend fun readCreativeReferences(uris: List<String>): List<Bitmap> = withContext(Dispatchers.IO) {
+        uris.take(AtelierCreativeDraft.REFERENCE_LIMIT).mapNotNull { uri ->
+            creativeReferenceFile(uri)?.let { BitmapFactory.decodeFile(it.absolutePath) }
+        }
+    }
+
+    suspend fun deleteCreativeReference(uri: String) = withContext(Dispatchers.IO) {
+        creativeReferenceFile(uri)?.delete()
     }
 
     private fun parsePackages(raw: String?): List<AestheticPackage> {
@@ -510,3 +579,5 @@ class IntelligenceLocalStore(context: Context) {
         put("hasAttachment", m.hasAttachment)
     }
 }
+
+

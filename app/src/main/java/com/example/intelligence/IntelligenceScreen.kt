@@ -123,6 +123,10 @@ fun IntelligenceScreen(
     val smartMemoryConfig by viewModel.smartMemoryConfig.collectAsStateWithLifecycle()
 
     var activeMode by rememberSaveable { mutableStateOf(IntelligenceMode.FOCUSED_CHAT) }
+    val atelierHandoff by codeStudioViewModel.atelierHandoff.collectAsStateWithLifecycle()
+    LaunchedEffect(atelierHandoff?.id) {
+        if (atelierHandoff != null) activeMode = IntelligenceMode.CODE_STUDIO
+    }
     var activeTab by rememberSaveable { mutableIntStateOf(0) } // 0=Chat, 1=ModelFinder, 2=Compare, 3=History
     var showModelCatalogSheet by remember { mutableStateOf(false) }
     var showParamsSheet by remember { mutableStateOf(false) }
@@ -1365,3 +1369,4 @@ private fun HistoryAndTokensTab(
         )
     }
 }
+
