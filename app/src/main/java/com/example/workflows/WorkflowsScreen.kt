@@ -62,6 +62,11 @@ internal fun WorkflowsScreen(owner: String, onBack: () -> Unit, modifier: Modifi
     var deleteConfirmation by remember { mutableStateOf(false) }
     var folded by remember { mutableStateOf(emptySet<String>()) }
 
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    fun cancelForeground() {
+        job?.cancel()
+        providers.cancelInFlight()
+    }
     fun task(action: suspend () -> Unit) {
         if (working) return
         working = true
@@ -102,6 +107,10 @@ internal fun WorkflowsScreen(owner: String, onBack: () -> Unit, modifier: Modifi
                 return@task
             }
         }
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            notice = "Vuelve a Workflows para ejecutar en primer plano."
+            return@task
+        }
         foregroundTitle = plan.title
         foregroundStep = "Preparando el flujo…"
         completed = 0
@@ -138,19 +147,18 @@ internal fun WorkflowsScreen(owner: String, onBack: () -> Unit, modifier: Modifi
         try { drafts = dao.drafts(owner) } catch (e: CancellationException) { throw e }
         catch (_: Exception) { notice = "No se pudieron cargar los flujos guardados." }
     }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE && foregroundTitle != null) job?.cancel()
+            if (event == Lifecycle.Event.ON_PAUSE && foregroundTitle != null) cancelForeground()
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        onDispose { lifecycle.removeObserver(observer); cancelForeground() }
     }
     BackHandler(working) { job?.cancel() }
     foregroundTitle?.let { title ->
         WorkflowSaver(LocalOrbitAesthetic.current, title, foregroundStep, completed, onCancel = {
             foregroundStep = "Cancelando…"
-            job?.cancel()
+            cancelForeground()
         })
     }
 
@@ -202,6 +210,10 @@ internal fun WorkflowsScreen(owner: String, onBack: () -> Unit, modifier: Modifi
                 task {
                     val key = vault.read(env).router
                     if (key.isBlank()) { notice = "Configura OpenRouter en este entorno."; return@task }
+                    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        notice = "Vuelve a Workflows para planificar en primer plano."
+                        return@task
+                    }
                     foregroundTitle = "Preparando tu plan"
                     foregroundStep = "Planificación con $planner"
                     completed = 0

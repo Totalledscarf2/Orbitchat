@@ -1,5 +1,8 @@
 package com.example.workflows
 
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -53,6 +56,19 @@ class WorkflowGraphTest {
     @Test fun transformsWithRestrictedScript() {
         assertEquals("B", applyTransform("""["TRIM",{"op":"REPLACE","find":"a","with":"b"},"UPPERCASE"]""", " a "))
         assertFalse(validTransform("""[{"op":"HTTP","url":"https://example.com"}]"""))
+    }
+    @Test fun cancellationPreventsStartingAnotherNode() = runTest {
+        val seen = mutableListOf<String>()
+        val flow = Plan("Informe", listOf(extract, writer))
+        val execution = launch {
+            WorkflowRun().run(flow, "Solicitud", emptyMap(), emptySet(),
+                model = { _, _ -> fail("No se debe iniciar otro paso"); StepValue("") },
+                search = { currentCoroutineContext().cancel(); "Respuesta descartada" },
+                onStep = { seen.add(it.id) },
+                record = { _, _, _ -> fail("No se debe registrar un resultado cancelado") })
+        }
+        execution.join()
+        assertEquals(listOf("research"), seen)
     }
     @Test fun rejectsSilentModelSubstitution() {
         requireExactModel("vendor/writer", "vendor/writer")

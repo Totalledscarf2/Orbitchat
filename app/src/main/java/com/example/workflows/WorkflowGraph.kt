@@ -111,6 +111,7 @@ internal class WorkflowRun {
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
                 record(node, null, "Falló este paso. Revisa su configuración o las Llaves del entorno.")
                 return
             }

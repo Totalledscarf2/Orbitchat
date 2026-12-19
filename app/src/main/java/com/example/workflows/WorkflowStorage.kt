@@ -130,6 +130,8 @@ internal class WorkflowVault(private val context: Context, owner: String) {
 internal class WorkflowProviders {
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .callTimeout(60, TimeUnit.SECONDS).build()
+    fun cancelInFlight() = http.dispatcher.cancelAll()
+
     private val tavily = TavilyClient(http)
     private val router = OpenRouterClient(tavily, http)
     private var cachedModels: List<AiModelDescriptor> = emptyList()
