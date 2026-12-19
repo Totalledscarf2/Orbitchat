@@ -1,5 +1,5 @@
 # Orbit Workflows y Orbit Arena — plan técnico
-Estado: propuesta, no implementada. 17 de diciembre de 2026.
+Estado: propuesta del editor genérico Workflows/Arena. Code Studio Pro incorpora la implementación candidata de ModelExecutor y un workflow especializado secuencial de programación, reutilizable por Workflows. El editor general y Arena aún no se han implementado. Ver [Code Studio Pro](orbit-code-studio-phase-2.md).
 
 ## Decisiones comunes
 - Reutilizar OrbitContainer, OpenRouterClient, GeminiAiService, OrbitModelPicker y el sistema de diseño Atelier. No crear otro cliente HTTP ni otra bóveda de llaves.
@@ -44,3 +44,4 @@ Categorías (programación, escritura, razonamiento), emparejamiento equilibrado
 4. Workflows MVP (secuencias, referencias, persistencia y recuperación).
 5. Integrar navegación, revisión de accesibilidad, pruebas con APIs reales y regresión.
 6. Fases avanzadas solo después de comprobar los MVP. No introducir dependencias de backend, ejecución autónoma de herramientas, ranking público ni grafo visual antes de tiempo.
+

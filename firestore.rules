@@ -430,6 +430,38 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(appId);
       }
 
+      // --- CODE STUDIO V2: immutable chunks + atomic project head ---
+      match /code_apps_v2/{appId} {
+        function validHead(data) {
+          return data.keys().hasAll(['userId', 'hash', 'count', 'deleted', 'legacyBase', 'previousToken', 'updatedAt']) &&
+                 data.keys().hasOnly(['userId', 'hash', 'count', 'deleted', 'legacyBase', 'previousToken', 'updatedAt']) &&
+                 data.userId == userId && data.deleted is bool &&
+                 data.hash is string && data.count is int &&
+                 ((data.deleted && data.hash == '' && data.count == 0) ||
+                  (!data.deleted && data.hash.matches('^[a-f0-9]{64}$') && data.count >= 1 && data.count <= 128)) &&
+                 (data.legacyBase == null || (data.legacyBase is string && data.legacyBase.matches('^legacy:[a-f0-9]{64}$'))) &&
+                 (data.previousToken == null || (data.previousToken is string && data.previousToken.matches('^(legacy|v2):[a-f0-9]{64}$'))) &&
+                 isValidTimestamp(data.updatedAt);
+        }
+
+        allow get, list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(appId) && validHead(incoming());
+        // Tombstones prevent a legacy document from reappearing.
+        allow delete: if false;
+
+        match /chunks/{chunkId} {
+          function validChunk(data) {
+            return isValidId(appId) && chunkId.matches('^[a-f0-9]{64}_[0-9]{1,3}$') &&
+                   data.keys().hasAll(['payload']) && data.keys().hasOnly(['payload']) &&
+                   data.payload is string && data.payload.size() <= 240000;
+          }
+          allow read: if isOwner(userId);
+          allow create: if isOwner(userId) && validChunk(incoming());
+          allow update: if isOwner(userId) && validChunk(incoming()) && incoming() == existing();
+          allow delete: if false;
+        }
+      }
+
       // --- SMART MEMORIES ---
       match /smart_memories/{memoryId} {
         allow get: if isOwner(userId) && isValidId(memoryId);
@@ -573,3 +605,4 @@ service cloud.firestore {
     }
   }
 }
+

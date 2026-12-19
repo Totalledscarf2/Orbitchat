@@ -13,6 +13,9 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import com.google.firebase.firestore.MetadataChanges
+import com.example.core.local.codeStudioHash
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -809,102 +812,109 @@ class OrbitFirestoreRepository private constructor(
             .ifBlank { "${fallbackPrefix}_${System.currentTimeMillis()}" }
 
     // --- CODE STUDIO APPS ---
-    fun observeCodeApps(uid: String): Flow<List<com.example.core.local.OrbitCodeApp>> = flow {
-        val path = "users/$uid/code_apps"
-        emitAll(
-            db.collection("users").document(uid).collection("code_apps")
-                .orderBy("updatedAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(OrbitCodeAppDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .mapNotNull { it.toOrbitCodeApp() }
-                        .sortedByDescending { it.updatedAtMillis }
-                }
-                .handleFirestoreStreamError(uid, path)
-        )
+    // Legacy documents remain readable and unchanged. Deploy firestore.rules before enabling v2.
+    private fun codeLegacyToken(app: com.example.core.local.OrbitCodeApp): String =
+        "legacy:" + codeStudioHash(app.toJson().toString())
+
+    private fun legacyCodeApp(doc: DocumentSnapshot): com.example.core.local.OrbitCodeApp? =
+        doc.toObject(OrbitCodeAppDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.toOrbitCodeApp()
+
+    fun observeLegacyCodeAppSnapshots(uid: String): Flow<CodeCloudSnapshot> = flow {
+        emitAll(db.collection("users").document(uid).collection("code_apps").snapshots().map { snapshot ->
+            check(auth.currentUser?.uid == uid)
+            CodeCloudSnapshot(snapshot.documents.map { doc ->
+                val app = checkNotNull(legacyCodeApp(doc)) { "Proyecto antiguo ilegible: ${doc.id}" }
+                CodeCloudRecord(app, codeLegacyToken(app))
+            }, false)
+        })
     }
 
-    suspend fun saveCodeApp(app: com.example.core.local.OrbitCodeApp): Result<String> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
-        val safeId = sanitizeDocId(app.id, "app")
-        val docRef = db.collection("users").document(uid).collection("code_apps").document(safeId)
-        return try {
-            val cleanHtml = app.htmlCode.take(350_000).ifBlank { "<!DOCTYPE html><html></html>" }
-            val versionsJson = encodeCappedVersionsJson(app.versions)
-            val cleanTitle = app.title.take(120).ifBlank { "App sin título" }
-            val cleanDesc = app.description.take(500)
-            val cleanModelId = app.modelId.take(120).ifBlank { "gemini-4-hydrogen" }
-            val cleanModelName = app.modelName.take(120).ifBlank { "Gemini 4 Hydrogen" }
-            val cleanAesthetic = app.aestheticName.take(100)
-            val createdMillis = app.createdAtMillis.coerceAtLeast(0L)
-            val updatedMillis = app.updatedAtMillis.coerceAtLeast(0L)
-
-            val existing = docRef.get().await()
-            if (existing.exists()) {
-                docRef.update(
-                    mapOf(
-                        "title" to cleanTitle,
-                        "description" to cleanDesc,
-                        "htmlCode" to cleanHtml,
-                        "modelId" to cleanModelId,
-                        "modelName" to cleanModelName,
-                        "aestheticName" to cleanAesthetic,
-                        "versionsJson" to versionsJson,
-                        "createdAtMillis" to createdMillis,
-                        "updatedAtMillis" to updatedMillis,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            } else {
-                docRef.set(
-                    mapOf(
-                        "userId" to uid,
-                        "title" to cleanTitle,
-                        "description" to cleanDesc,
-                        "htmlCode" to cleanHtml,
-                        "modelId" to cleanModelId,
-                        "modelName" to cleanModelName,
-                        "aestheticName" to cleanAesthetic,
-                        "versionsJson" to versionsJson,
-                        "createdAtMillis" to createdMillis,
-                        "updatedAtMillis" to updatedMillis,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+    fun observeCodeAppSnapshots(uid: String): Flow<CodeCloudSnapshot> = flow {
+        val user = db.collection("users").document(uid)
+        emitAll(combine(
+            user.collection("code_apps").snapshots(MetadataChanges.INCLUDE),
+            user.collection("code_apps_v2").snapshots(MetadataChanges.INCLUDE)
+        ) { legacy, modern ->
+            check(auth.currentUser?.uid == uid) { "La cuenta cambió." }
+            val heads = modern.documents.associateBy { it.id }
+            val records = mutableListOf<CodeCloudRecord>()
+            val tombstones = mutableMapOf<String, String?>()
+            var warning: String? = null
+            for (doc in legacy.documents) {
+                if (doc.id in heads) continue
+                val app = checkNotNull(legacyCodeApp(doc)) { "Proyecto remoto antiguo ilegible: ${doc.id}" }
+                records.add(CodeCloudRecord(app, codeLegacyToken(app)))
             }
-            Result.success(safeId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docRef.path)
-            Result.failure(e)
-        }
+            for (doc in modern.documents) {
+                val oldDoc = legacy.documents.firstOrNull { it.id == doc.id }
+                val legacyToken = oldDoc?.let { legacyCodeApp(it) }?.let(::codeLegacyToken)
+                if (doc.getString("legacyBase") != legacyToken) {
+                    warning = "Hay cambios en el formato antiguo de otro dispositivo. Se conservan ambos formatos."
+                }
+                if (doc.getBoolean("deleted") == true) {
+                    tombstones[doc.id] = doc.getString("previousToken")
+                    continue
+                }
+                val hash = checkNotNull(doc.getString("hash"))
+                val count = checkNotNull(doc.getLong("count")).toInt()
+                val app = CodeStudioCloudStore(doc.reference).download(hash, count)
+                records.add(CodeCloudRecord(app, "v2:$hash"))
+            }
+            CodeCloudSnapshot(records, !legacy.metadata.isFromCache && !modern.metadata.isFromCache &&
+                    !legacy.metadata.hasPendingWrites() && !modern.metadata.hasPendingWrites(), tombstones, warning)
+        }.handleFirestoreStreamError(uid, "users/$uid/code_apps_v2"))
     }
 
-    suspend fun deleteCodeApp(appId: String): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
-        val safeId = sanitizeDocId(appId, "app")
-        val docRef = db.collection("users").document(uid).collection("code_apps").document(safeId)
+    fun observeCodeApps(uid: String): Flow<List<com.example.core.local.OrbitCodeApp>> =
+        observeCodeAppSnapshots(uid).map { snapshot -> snapshot.records.map { it.app } }
+
+    // Compare the exact remote base before switching the head. Local pending
+    // edits remain recoverable on disconnect, permission denial or conflict.
+    suspend fun syncCodeApp(
+        uid: String,
+        app: com.example.core.local.OrbitCodeApp,
+        expectedToken: String?,
+        deleted: Boolean
+    ): Result<String?> {
         return try {
-            docRef.delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docRef.path)
-            Result.failure(e)
-        }
-    }
-
-    private fun encodeCappedVersionsJson(versions: List<com.example.core.local.OrbitCodeAppVersion>): String {
-        var subset = versions.takeLast(10)
-        while (subset.isNotEmpty()) {
-            val arr = org.json.JSONArray(subset.map { it.toJson() }).toString()
-            if (arr.length <= 420_000) return arr
-            subset = subset.drop(1)
-        }
-        return "[]"
+            check(auth.currentUser?.uid == uid) { "La cuenta cambió." }
+            require(app.id.matches(Regex("[a-zA-Z0-9_-]{1,128}"))) { "ID de proyecto inválido." }
+            val user = db.collection("users").document(uid)
+            val legacy = user.collection("code_apps").document(app.id)
+            val head = user.collection("code_apps_v2").document(app.id)
+            val uploaded = if (deleted) null else CodeStudioCloudStore(head).upload(app)
+            val nextToken = uploaded?.let { "v2:${it.first}" }
+            db.runTransaction { transaction ->
+                val modernDoc = transaction.get(head)
+                val legacyDoc = transaction.get(legacy)
+                val oldLegacy = if (legacyDoc.exists()) checkNotNull(legacyCodeApp(legacyDoc)) else null
+                val legacyToken = oldLegacy?.let(::codeLegacyToken)
+                val remoteToken = if (modernDoc.exists()) {
+                    if (modernDoc.getBoolean("deleted") == true) "v2:deleted"
+                    else "v2:" + checkNotNull(modernDoc.getString("hash"))
+                } else legacyToken
+                // An older client may have edited the legacy document after migration.
+                if (modernDoc.exists() && modernDoc.getString("legacyBase") != legacyToken) {
+                    throw IllegalStateException("Conflicto: otra versión de Orbit modificó el formato antiguo. Se conserva la copia local.")
+                }
+                val same = if (deleted) remoteToken == "v2:deleted" else remoteToken == nextToken
+                if (!same) {
+                    check(remoteToken == expectedToken) { "Conflicto de sincronización: el proyecto remoto cambió. Se conserva la copia local." }
+                    transaction.set(head, mapOf(
+                        "userId" to uid,
+                        "hash" to (uploaded?.first ?: ""),
+                        "count" to (uploaded?.second ?: 0),
+                        "deleted" to deleted,
+                        "legacyBase" to legacyToken,
+                        "previousToken" to remoteToken,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ))
+                }
+                Unit
+            }.await()
+            Result.success(nextToken)
+        } catch (e: CancellationException) { throw e }
+          catch (e: Exception) { Result.failure(e) }
     }
 
     // --- SMART MEMORIES & GLOBAL PROMPT CONFIG ---
@@ -1363,12 +1373,10 @@ class OrbitFirestoreRepository private constructor(
 
 private fun OrbitCodeAppDoc.toOrbitCodeApp(): com.example.core.local.OrbitCodeApp? {
     if (id.isBlank() || htmlCode.isBlank()) return null
-    val parsedVersions = runCatching {
-        val arr = org.json.JSONArray(versionsJson)
-        (0 until arr.length()).mapNotNull { idx ->
-            com.example.core.local.OrbitCodeAppVersion.fromJson(arr.optJSONObject(idx))
-        }
-    }.getOrDefault(emptyList())
+    val arr = org.json.JSONArray(versionsJson)
+    val parsedVersions = (0 until arr.length()).map { idx ->
+        checkNotNull(com.example.core.local.OrbitCodeAppVersion.fromJson(arr.getJSONObject(idx))) { "Revisión antigua ilegible: $id" }
+    }
     val fallbackCreated = createdAt?.toDate()?.time ?: System.currentTimeMillis()
     val fallbackUpdated = updatedAt?.toDate()?.time ?: fallbackCreated
     return com.example.core.local.OrbitCodeApp(
@@ -1445,4 +1453,5 @@ private fun PosterCollectionDoc.toPosterCollection(): com.example.posters.Poster
         updatedAtMillis = if (updatedAtMillis > 0L) updatedAtMillis else fallbackUpdated
     )
 }
+
 

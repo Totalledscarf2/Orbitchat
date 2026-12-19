@@ -1,8 +1,10 @@
 # Orbit Code Studio — hoja de ruta de desarrollo
 
-Estado: propuesta técnica; los diez ajustes pequeños están incorporados al código, sujetos a compilación y pruebas. No se han implementado las diez ampliaciones grandes.
+Estado: roadmap condensado. Las tres fases tienen implementaciones candidatas. La fase 0 y Code Studio 2.0 pasaron CI; las comprobaciones de aceptación, nueva CI de Code Studio Pro y despliegue de Firebase siguen siendo requisitos de publicación.
 
 ## Fase 0 — Estabilización y datos
+
+Implementación candidata y condiciones de despliegue: [fase 0](orbit-code-studio-phase-0.md). La fase no se considera cerrada hasta validar APK, migración, reglas y pruebas manuales.
 
 - Verificar creación, iteración, cancelación antes del guardado, catálogo, preferencias por proyecto, duplicación, búsqueda, edición, deshacer/rehacer y métricas.
 - Ejecutar pruebas unitarias, instrumentadas y manuales con Gemini y OpenRouter. Comprobar pérdida de conexión, límites de contexto/salida, respuesta truncada y errores de sincronización.
@@ -12,7 +14,11 @@ Estado: propuesta técnica; los diez ajustes pequeños están incorporados al c�
 
 Criterio de salida: APK validado; pruebas de regresión pasan y ningún proyecto existente se pierde al migrar ni al cancelar una generación.
 
-## Fase 1 — Code Studio Agent y proyectos multifichero (grandes 1 y 2)
+## Fase 1 — Code Studio 2.0 (fases originales 1, 2 y 3)
+
+Implementación candidata: [fase 1 unificada](orbit-code-studio-phase-1.md).
+
+### Módulo A — Code Studio Agent y proyectos multifichero (grandes 1 y 2)
 
 - Añadir conversación independiente por proyecto, con turnos, instrucciones, plan de tareas, historial y contexto limitado/seleccionable.
 - Crear modelo ProjectFile con rutas relativas normalizadas, MIME, texto/binario, hash y revisión. Validar rutas, tamaños y archivos; impedir traversal, enlaces simbólicos y ejecutables nativos.
@@ -22,7 +28,7 @@ Criterio de salida: APK validado; pruebas de regresión pasan y ningún proyecto
 
 Criterio de salida: generar, abrir, editar, guardar y reabrir un proyecto con index.html, styles.css y app.js; migrar una app antigua; el contexto de un proyecto no aparece en otro.
 
-## Fase 2 — Parches y Code Doctor (grandes 3 y 5)
+### Módulo B — Parches y Code Doctor (grandes 3 y 5)
 
 - Cambios propuestos por archivo, diff unificado, vista previa, aceptar/rechazar individualmente o en conjunto, guardado transaccional con hash base y control de concurrencia.
 - Consola de errores, advertencias y eventos con archivo/línea, inspección HTML/CSS/JS y validación previa a la aplicación. Pruebas de humo en sandbox aislado.
@@ -31,7 +37,7 @@ Criterio de salida: generar, abrir, editar, guardar y reabrir un proyecto con in
 
 Criterio de salida: modificar un solo archivo sin cambiar los demás; rechazar parches obsoletos, incompletos o inseguros; recuperar el proyecto tras un fallo.
 
-## Fase 3 — Preview Studio, editor visual y Atelier Design System (grandes 8, 4 y 9)
+### Módulo C — Preview Studio, editor visual y Atelier Design System (grandes 8, 4 y 9)
 
 - Preview móvil/tablet/escritorio, pantalla completa y controles de recarga, zoom y estado. Presets de viewport verificables.
 - Modo inspección DOM local: seleccionar elemento, mostrar selector/atributos y enviarlo al agente con contexto mínimo. El código generado no puede invocar funciones nativas ni leer credenciales.
@@ -41,7 +47,11 @@ Criterio de salida: modificar un solo archivo sin cambiar los demás; rechazar p
 
 Criterio de salida: seleccionar un elemento, modificarlo aisladamente y revisar el resultado en varios viewports; cambiar tema sin romper funcionalidad; superar pruebas de aislamiento.
 
-## Fase 4 — GitHub y publicación (grandes 7 y 10)
+## Fase 2 — Code Studio Pro (fases originales 4 y 5)
+
+Implementación candidata: [fase 2 unificada](orbit-code-studio-phase-2.md).
+
+### Módulo A — GitHub y publicación (grandes 7 y 10)
 
 - Importar repositorios web compatibles como snapshot, autenticación mediante mecanismo oficial con permisos mínimos, ramas y commits explícitos. Vista previa del diff antes de cualquier escritura remota; PR como opción preferente.
 - Exportar ZIP con rutas seguras, manifiesto y recursos; importar el ZIP sin traversal ni descompresión excesiva. PWA instalable (manifest, iconos y service worker cuando corresponda), pruebas offline.
@@ -49,7 +59,7 @@ Criterio de salida: seleccionar un elemento, modificarlo aisladamente y revisar 
 
 Criterio de salida: importar, editar y exportar un repositorio de prueba; crear commit/PR con consentimiento; exportar ZIP/PWA reproducible e instalar una PWA de prueba.
 
-## Fase 5 — Desarrollo multiagente y Orbit Workflows (grande 6)
+### Módulo B — Desarrollo multiagente y Orbit Workflows (grande 6)
 
 - Reutilizar el ModelExecutor y contratos del plan de Orbit Workflows: roles de planificador, programador y revisor, selección independiente de modelos y presupuestos por tarea.
 - Encadenar plan -> parche -> revisión -> pruebas -> aprobación. Salidas estructuradas y referencias explícitas; el revisor no puede aplicar cambios sin aprobación.
@@ -60,6 +70,7 @@ Criterio de salida: un flujo de tres modelos produce y revisa un parche; el usua
 
 ## Dependencias y definición de terminado
 
-Fase 0 -> 1 -> 2 -> 3 -> 4 -> 5. Los prototipos visuales pueden adelantarse, pero no se publicarán antes de estabilizar sus dependencias. Cada fase exige tests, compatibilidad de datos, revisión de seguridad, documentación de limitaciones y validación Android. La integración GitHub/publicación y el multiagente implican permisos, cuotas y servicios externos; no se activarán silenciosamente.
+Fase 0 -> Fase 1 (A -> B -> C) -> Fase 2 (A -> B). Los prototipos visuales pueden adelantarse, pero no se publicarán antes de estabilizar sus dependencias. Cada fase exige tests, compatibilidad de datos, revisión de seguridad, documentación de limitaciones y validación Android. La integración GitHub/publicación y el multiagente implican permisos, cuotas y servicios externos; no se activarán silenciosamente.
 
 Referencia: [Orbit Workflows y Arena](orbit-workflows-arena-plan.md).
+
