@@ -298,11 +298,12 @@ data class AestheticPackage(
     val layout: AestheticLayoutTokens = AestheticLayoutTokens(),
     val departmentAccents: DepartmentAccents = DepartmentAccents(),
     val frameStyle: AestheticFrameStyle = AestheticFrameStyle.CLEAN,
-    val isBuiltIn: Boolean = false
+    val isBuiltIn: Boolean = false,
+    val workflowSaver: WorkflowSaverStyle? = null
 ) {
     fun toJsonString(): String {
         val root = JSONObject()
-        root.put("schemaVersion", 4)
+        root.put("schemaVersion", 5)
         root.put("id", id)
         root.put("name", name)
         root.put("subtitle", subtitle)
@@ -405,6 +406,7 @@ data class AestheticPackage(
         root.put("backgroundPattern", backgroundPattern.name)
         root.put("motionStyle", motionStyle.name)
         root.put("frameStyle", frameStyle.name)
+        workflowSaver?.let { root.put("workflowSaver", it.toJson()) }
 
         root.put("departmentAccents", JSONObject().apply {
             put("intelligenceHex", departmentAccents.intelligenceHex)
@@ -540,7 +542,8 @@ data class AestheticPackage(
                             hardShadowOffsetDp = s.optInt("hardShadowOffsetDp", 0),
                             cardCornerDp = s.optInt("cardCornerDp", 20)
                         ),
-                    isBuiltIn = false
+                    isBuiltIn = false,
+                    workflowSaver = WorkflowSaverStyle.read(root.optJSONObject("workflowSaver"))
                 )
             } catch (_: Exception) {
                 null

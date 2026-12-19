@@ -9,6 +9,7 @@ import com.example.atelier.OrbitFontChoice
 import com.example.atelier.SurfaceTextureOverlay
 import com.example.atelier.SurfaceTreatment
 import com.example.atelier.parseHexColor
+import com.example.atelier.WorkflowSaverStyle
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -799,10 +800,12 @@ data class OrbitThemeProfile(
     val intelligence: IntelligencePillarSettings = IntelligencePillarSettings(),
     val atelier: AtelierPillarSettings = AtelierPillarSettings(),
     val music: MusicPlayerPillarSettings = MusicPlayerPillarSettings(),
-    val singulus: SingulusPillarSettings = SingulusPillarSettings()
+    val singulus: SingulusPillarSettings = SingulusPillarSettings(),
+    val workflowSaver: WorkflowSaverStyle? = null
 ) {
     fun toJsonString(): String = JSONObject().apply {
-        put("schemaVersion", 2)
+        put("schemaVersion", 3)
+        workflowSaver?.let { put("workflowSaver", it.toJson()) }
         put("id", id)
         put("name", name)
         put("description", description)
@@ -832,7 +835,8 @@ data class OrbitThemeProfile(
                     intelligence = IntelligencePillarSettings.fromJson(o.optJSONObject("intelligence")),
                     atelier = AtelierPillarSettings.fromJson(o.optJSONObject("atelier")),
                     music = MusicPlayerPillarSettings.fromJson(o.optJSONObject("music")),
-                    singulus = SingulusPillarSettings.fromJson(o.optJSONObject("singulus"))
+                    singulus = SingulusPillarSettings.fromJson(o.optJSONObject("singulus")),
+                    workflowSaver = WorkflowSaverStyle.read(o.optJSONObject("workflowSaver"))
                 )
             }.getOrNull()
         }

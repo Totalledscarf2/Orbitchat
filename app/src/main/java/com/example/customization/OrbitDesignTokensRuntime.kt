@@ -311,7 +311,8 @@ fun OrbitThemeProfile.toAestheticPackage(override: PillarOverrideConfig? = null)
             singulusHex = singulusCard?.bgStartHex ?: "#3FD09A"
         ),
         frameStyle = g.frameStyle,
-        isBuiltIn = isBuiltIn
+        isBuiltIn = isBuiltIn,
+        workflowSaver = workflowSaver
     )
 }
 

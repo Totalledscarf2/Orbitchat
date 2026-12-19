@@ -1,6 +1,10 @@
 package com.example.workflows
 
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.atelier.LocalOrbitAesthetic
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -47,6 +51,9 @@ internal fun WorkflowsScreen(owner: String, onBack: () -> Unit, modifier: Modifi
     var env by remember(owner) { mutableStateOf(WorkspaceEnv.SIMULATION) }
     var job by remember { mutableStateOf<Job?>(null) }
     var working by remember { mutableStateOf(false) }
+    var foregroundTitle by remember { mutableStateOf<String?>(null) }
+    var foregroundStep by remember { mutableStateOf("") }
+    var completed by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf("") }
     var credentials by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf<String?>(null) }
@@ -63,7 +70,7 @@ internal fun WorkflowsScreen(owner: String, onBack: () -> Unit, modifier: Modifi
             try { action() }
             catch (e: CancellationException) { notice = "Cancelado."; throw e }
             catch (_: Exception) { notice = "No se pudo completar. Revisa el plan, el catálogo o las Llaves del entorno." }
-            finally { working = false }
+            finally { foregroundTitle = null; working = false }
         }
     }
     suspend fun persist(plan: Plan) {
@@ -95,6 +102,9 @@ internal fun WorkflowsScreen(owner: String, onBack: () -> Unit, modifier: Modifi
                 return@task
             }
         }
+        foregroundTitle = plan.title
+        foregroundStep = "Preparando el flujo…"
+        completed = 0
         persist(plan)
         dao.clearLiveResults(id, envAtRun.name)
         reload()
@@ -111,8 +121,9 @@ internal fun WorkflowsScreen(owner: String, onBack: () -> Unit, modifier: Modifi
                 if (envAtRun == WorkspaceEnv.SIMULATION) "[Simulación] No se consultó Tavily."
                 else providers.sources(keys.tavily, query)
             },
+            onStep = { node -> foregroundStep = node.title },
             record = { node, output, error ->
-                if (error != null) failed = true
+                if (error != null) failed = true else completed++
                 if (node.id !in pin) {
                     val row = WorkflowStepRow(id, envAtRun.name, node.id, output?.text.orEmpty(),
                         output?.route ?: false, output?.modelId, false, error)
@@ -127,13 +138,28 @@ internal fun WorkflowsScreen(owner: String, onBack: () -> Unit, modifier: Modifi
         try { drafts = dao.drafts(owner) } catch (e: CancellationException) { throw e }
         catch (_: Exception) { notice = "No se pudieron cargar los flujos guardados." }
     }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE && foregroundTitle != null) job?.cancel()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     BackHandler(working) { job?.cancel() }
+    foregroundTitle?.let { title ->
+        WorkflowSaver(LocalOrbitAesthetic.current, title, foregroundStep, completed, onCancel = {
+            foregroundStep = "Cancelando…"
+            job?.cancel()
+        })
+    }
 
     Column(modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         TextButton(onClick = onBack, enabled = !working) { Text("Volver a Intelligence") }
         Text("Orbit Workflows", style = MaterialTheme.typography.headlineMedium)
         Text("Primero elige quién diseña el plan. Después, qué modelo hace cada actividad.")
+        Text("El salvapantallas mantiene la pantalla activa durante la ejecución. Si sales de la app, el flujo se cancela.")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             WorkspaceEnv.values().forEach { option ->
                 FilterChip(selected = option == env, enabled = !working, onClick = {
@@ -176,6 +202,9 @@ internal fun WorkflowsScreen(owner: String, onBack: () -> Unit, modifier: Modifi
                 task {
                     val key = vault.read(env).router
                     if (key.isBlank()) { notice = "Configura OpenRouter en este entorno."; return@task }
+                    foregroundTitle = "Preparando tu plan"
+                    foregroundStep = "Planificación con $planner"
+                    completed = 0
                     val answer = providers.text(key, planner, PLANNER_RULES, request, 2800).text
                     val first = answer.indexOf('{')
                     val last = answer.lastIndexOf('}')

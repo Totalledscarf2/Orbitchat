@@ -657,6 +657,9 @@ class AtelierViewModel(
                         "logoPositionName" to Schema.enumeration(listOf("CENTER", "LEFT", "RIGHT")),
                         "pillarColumns" to Schema.integer(),
                         "backgroundPattern" to Schema.enumeration(BackgroundPattern.entries.map { it.name }),
+                        "workflowSaverMotif" to Schema.enumeration(WorkflowSaverMotif.entries.map { it.name }),
+                        "workflowSaverPace" to Schema.double(),
+                        "workflowSaverDensity" to Schema.integer(),
                         "intelligenceChatLayout" to Schema.enumeration(listOf("BUBBLES", "TERMINAL", "EDITORIAL")),
                         "musicPlayerLayout" to Schema.enumeration(listOf("COSMIC_CARD", "VINYL_ORBIT", "STUDIO_DECK", "MINIMAL_BAR")),
                         "musicControlStyle" to Schema.enumeration(listOf("FILLED_CIRCLE", "GLASS_PILL", "OUTLINE_SHARP")),
@@ -707,6 +710,7 @@ class AtelierViewModel(
                     appendLine("homeLayout (${HomeLayoutStyle.entries.joinToString { it.name }}), navChrome (${NavChromeStyle.entries.joinToString { it.name }}), navPositionName (LEFT|RIGHT|TOP|BOTTOM), navWidthDp (54..80), navShowLabels (boolean),")
                     appendLine("searchBarStyleName (FROSTED_PILL|OUTLINED_BOX|MINIMAL_LINE|SOLID_CARD), logoPositionName (CENTER|LEFT|RIGHT), pillarColumns (1..4),")
                     appendLine("backgroundPattern (${BackgroundPattern.entries.joinToString { it.name }}),")
+                    appendLine("Diseña también un salvapantallas propio para Workflows: workflowSaverMotif (${WorkflowSaverMotif.entries.joinToString { it.name }}), workflowSaverPace (0.25..1.0, lento sin destellos) y workflowSaverDensity (3..10). Debe coincidir con la paleta de la estética. No generes URLs ni código.")
                     appendLine("intelligenceChatLayout (BUBBLES|TERMINAL|EDITORIAL), musicPlayerLayout (COSMIC_CARD|VINYL_ORBIT|STUDIO_DECK|MINIMAL_BAR), musicControlStyle (FILLED_CIRCLE|GLASS_PILL|OUTLINE_SHARP), singulusGalleryLayout (LIST|GRID|SPOTLIGHT), atelierCatalogLayout (CARDS|COMPACT_GRID|MAGAZINE).")
                     appendLine("IMPORTANTE: Diferencia radicalmente esta estética en paleta, tipografía, frameStyle, textura, bordes y layout según lo investigado.")
                 }
@@ -741,7 +745,9 @@ class AtelierViewModel(
                 buildDeterministicFallbackPackage(clean, blendBaseAestheticA, blendBaseAestheticB, newId)
             }
 
-            var pkg = if (enforceCoherence) enforceAestheticCoherence(rawPkg) else rawPkg
+            var pkg = (if (enforceCoherence) enforceAestheticCoherence(rawPkg) else rawPkg).let {
+                it.copy(workflowSaver = it.resolvedWorkflowSaver())
+            }
 
             var art: Bitmap? = null
             if (generateConceptArt) {
@@ -900,7 +906,8 @@ class AtelierViewModel(
                     hardShadowOffsetDp = o.optInt("hardShadowOffsetDp", 0),
                     cardCornerDp = cardCorner
                 ),
-            isBuiltIn = false
+            isBuiltIn = false,
+            workflowSaver = WorkflowSaverStyle.fromModel(o, BackgroundPattern.fromString(o.optString("backgroundPattern")))
         )
     }
 

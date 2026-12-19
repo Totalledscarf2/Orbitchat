@@ -335,6 +335,7 @@ object OrbitPresetProfiles {
             name = pkg.name,
             description = pkg.subtitle,
             isBuiltIn = pkg.isBuiltIn,
+            workflowSaver = pkg.workflowSaver,
             global = base.global.copy(
                 primaryHex = pkg.colors.primaryHex,
                 onPrimaryHex = pkg.colors.onPrimaryHex,

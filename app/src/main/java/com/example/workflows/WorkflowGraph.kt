@@ -68,6 +68,7 @@ internal class WorkflowRun {
     suspend fun run(
         plan: Plan, request: String, pinned: Map<String, StepValue>, focus: Set<String>,
         model: suspend (Node, String) -> StepValue, search: suspend (String) -> String,
+        onStep: (Node) -> Unit = {},
         record: suspend (Node, StepValue?, String?) -> Unit
     ) {
         val ordered = plan.ordered()
@@ -81,6 +82,7 @@ internal class WorkflowRun {
         val values = mutableMapOf<String, StepValue>()
         for (node in ordered.filter { it.id in needed }) {
             currentCoroutineContext().ensureActive()
+            onStep(node)
             val frozen = pinned[node.id]
             if (frozen != null) {
                 values[node.id] = frozen
