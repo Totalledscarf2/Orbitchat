@@ -1,0 +1,45 @@
+name: Orbitchat · Integration verification
+on:
+  push:
+    branches: [integrate/orbitchat-main-dec18]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Prepare disposable test signer
+        run: |
+          chmod +x gradlew
+          if [ ! -s debug.keystore ]; then
+            keytool -genkeypair -noprompt -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Orbitchat CI only"
+          fi
+      - name: Run Android tests and build unsigned release
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if ./gradlew :app:testDebugUnitTest :app:assembleRelease -PorbitUnsignedRc=true --no-configuration-cache --no-daemon --max-workers=2 --console=plain -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8" >/tmp/verify-orbitchat.log 2>&1; then
+              cat /tmp/verify-orbitchat.log
+              exit 0
+            fi
+            cat /tmp/verify-orbitchat.log
+            grep -Eq 'Received status code 429|Too Many Requests' /tmp/verify-orbitchat.log || exit 1
+            test "$attempt" -lt 3 || exit 1
+            sleep "$((attempt * 45))"
+          done
+      - name: Check APK metadata and test file syntax
+        run: |
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -1)"
+          "$aapt" dump badging "$apk" >/tmp/orbitchat-badging.txt
+          grep -F "package: name='com.aistudio.orbit.vqrkzm' versionCode='7' versionName='1.1.0'" /tmp/orbitchat-badging.txt
+          grep -F "application-label:'Orbitchat'" /tmp/orbitchat-badging.txt
+          node --check firestore.test.js

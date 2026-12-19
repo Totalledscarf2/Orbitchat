@@ -516,7 +516,7 @@ class GeminiAiService {
         jsonMode: Boolean
     ): String {
         val contents = JSONArray()
-        history.takeLast(14).forEach { (role, text) ->
+        history.takeLast(180).forEach { (role, text) ->
             contents.put(
                 JSONObject().apply {
                     put("role", if (role == "assistant" || role == "model") "model" else "user")

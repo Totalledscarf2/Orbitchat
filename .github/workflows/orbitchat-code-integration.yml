@@ -1,0 +1,43 @@
+name: Orbitchat Code Studio integration
+on:
+  push:
+    branches: [integrate/orbitchat-code-dec18]
+permissions:
+  contents: read
+concurrency:
+  group: orbitchat-code-integration
+  cancel-in-progress: true
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Prepare sandbox-only Android signing key
+        run: |
+          chmod +x gradlew
+          if [ ! -s debug.keystore ]; then
+            keytool -genkeypair -noprompt -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Orbitchat integration tests only"
+          fi
+      - name: Verify Code Studio and saved PAT client without provider credentials
+        run: |
+          set -o pipefail
+          log="$(mktemp)"
+          for attempt in 1 2 3; do
+            if ./gradlew :app:testDebugUnitTest --tests 'com.example.core.local.CodeStudioStorageTest' --tests 'com.example.intelligence.CodeStudioEditorSupportTest' --tests 'com.example.intelligence.CodeStudioProjectTest' --tests 'com.example.intelligence.CodeStudioProTest' --tests 'com.example.core.network.GitHubContentsClientTest' --no-configuration-cache --no-daemon --max-workers=2 --console=plain -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8" 2>&1 | tee "$log"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -Eq 'status code 429|HTTP 429' "$log"; then
+              exit 1
+            fi
+            sleep "$((attempt * 20))"
+          done
+      - name: Verify debug APK builds without provider credentials
+        run: ./gradlew :app:assembleDebug --no-daemon --max-workers=2 --console=plain -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"

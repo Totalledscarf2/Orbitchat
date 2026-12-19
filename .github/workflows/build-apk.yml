@@ -5,6 +5,7 @@ on:
   push:
     branches: [ main, master, develop ]
   pull_request:
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
@@ -65,6 +66,21 @@ jobs:
               echo "::notice::Compilando sin app/google-services.json. Configura tus API keys y Client IDs dentro de ORBIT en el apartado Llaves."
             fi
           fi
+
+      - name: Code Studio regression tests
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          log="$(mktemp)"
+          for attempt in 1 2 3; do
+            if ./gradlew :app:testDebugUnitTest --tests 'com.example.core.local.CodeStudioStorageTest' --tests 'com.example.intelligence.CodeStudioEditorSupportTest' --tests 'com.example.intelligence.CodeStudioProjectTest' --tests 'com.example.intelligence.CodeStudioProTest' --no-configuration-cache --no-daemon --max-workers=2 --console=plain -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8" 2>&1 | tee "$log"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -Eq 'status code 429|HTTP 429' "$log"; then
+              exit 1
+            fi
+            sleep "$((attempt * 20))"
+          done
 
       - name: Build Debug APK
         run: |

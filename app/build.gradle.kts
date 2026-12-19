@@ -19,8 +19,8 @@ android {
     applicationId = "com.aistudio.orbit.vqrkzm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 6
-    versionName = "1.1.0-rc.2"
+    versionCode = 7
+    versionName = "1.1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
