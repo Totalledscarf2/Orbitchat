@@ -13,7 +13,7 @@ object AtelierPortable {
     fun decode(raw: String): AestheticPackage? = runCatching {
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
         val json = JSONObject(raw)
-        require(json.optInt("schemaVersion") in 1..4)
+        require(json.optInt("schemaVersion") in 1..AESTHETIC_PACKAGE_SCHEMA_VERSION)
         val pkg = requireNotNull(AestheticPackage.fromJsonString(raw))
         val safe = pkg.copy(id = "import_${UUID.randomUUID()}", customWallpaperUri = "",
             heroDrawableKey = "", isBuiltIn = false)

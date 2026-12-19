@@ -269,6 +269,8 @@ data class DepartmentAccents(
     val singulus: Color get() = parseHexColor(singulusHex, Color(0xFFF59E0B))
 }
 
+internal const val AESTHETIC_PACKAGE_SCHEMA_VERSION = 5
+
 data class AestheticPackage(
     val id: String,
     val name: String,
@@ -303,7 +305,7 @@ data class AestheticPackage(
 ) {
     fun toJsonString(): String {
         val root = JSONObject()
-        root.put("schemaVersion", 5)
+        root.put("schemaVersion", AESTHETIC_PACKAGE_SCHEMA_VERSION)
         root.put("id", id)
         root.put("name", name)
         root.put("subtitle", subtitle)
