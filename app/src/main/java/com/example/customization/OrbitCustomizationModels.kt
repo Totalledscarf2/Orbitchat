@@ -215,6 +215,7 @@ data class GlobalVisualConfig(
     val wallpaperImageResKey: String = "img_atelier_frutiger_metro",
     val wallpaperCustomUri: String = "",
     val wallpaperOpacity: Float = 0.52f,
+    val wallpaperBlurDp: Float = 0f,
     val patternIntensity: Float = 0.75f,
     val textureOverlay: Boolean = false,
     val surfaceTexture: SurfaceTextureOverlay = SurfaceTextureOverlay.NONE,
@@ -290,6 +291,7 @@ data class GlobalVisualConfig(
         put("wallpaperImageResKey", wallpaperImageResKey)
         put("wallpaperCustomUri", wallpaperCustomUri)
         put("wallpaperOpacity", wallpaperOpacity.toDouble())
+        put("wallpaperBlurDp", wallpaperBlurDp.toDouble())
         put("patternIntensity", patternIntensity.toDouble())
         put("textureOverlay", textureOverlay)
         put("surfaceTexture", surfaceTexture.name)
@@ -370,6 +372,7 @@ data class GlobalVisualConfig(
                 wallpaperImageResKey = o.optString("wallpaperImageResKey", fb.wallpaperImageResKey),
                 wallpaperCustomUri = o.optString("wallpaperCustomUri", fb.wallpaperCustomUri),
                 wallpaperOpacity = o.optDouble("wallpaperOpacity", fb.wallpaperOpacity.toDouble()).toFloat().coerceIn(0f, 1f),
+                wallpaperBlurDp = o.optDouble("wallpaperBlurDp", fb.wallpaperBlurDp.toDouble()).toFloat().coerceIn(0f, 24f),
                 patternIntensity = o.optDouble("patternIntensity", fb.patternIntensity.toDouble()).toFloat().coerceIn(0f, 1f),
                 textureOverlay = o.optBoolean("textureOverlay", fb.textureOverlay),
                 surfaceTexture = SurfaceTextureOverlay.fromString(o.optString("surfaceTexture", fb.surfaceTexture.name)),

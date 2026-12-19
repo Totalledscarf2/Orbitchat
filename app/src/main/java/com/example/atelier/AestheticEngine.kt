@@ -139,12 +139,14 @@ fun OrbitThemeRoot(
     val profile = LocalOrbitProfile.current
     val g = profile.global
     val c = aesthetic.colors
-    val speedMs = (320 / g.animationSpeedMultiplier.coerceIn(0.3f, 2f)).toInt().coerceIn(80, 900)
+    val speedMs = if (g.enableDecorAnimations) (320 / g.animationSpeedMultiplier.coerceIn(0.3f, 2f)).toInt().coerceIn(80, 900) else 0
     val animBg by animateColorAsState(c.background, tween(speedMs), label = "bg")
     val animSurface by animateColorAsState(c.surfaceOpaque, tween(speedMs), label = "surface")
     val animPrimary by animateColorAsState(c.primary, tween(speedMs), label = "primary")
     val animSecondary by animateColorAsState(c.secondary, tween(speedMs), label = "secondary")
     val animTertiary by animateColorAsState(c.tertiary, tween(speedMs), label = "tertiary")
+    val animElevated by animateColorAsState(c.surfaceElevated, tween(speedMs), label = "elevated")
+    val animOutline by animateColorAsState(c.border, tween(speedMs), label = "outline")
 
     val colorScheme = if (c.isDark) {
         darkColorScheme(
@@ -157,9 +159,9 @@ fun OrbitThemeRoot(
             onBackground = c.textPrimary,
             surface = animSurface,
             onSurface = c.textPrimary,
-            surfaceVariant = c.surfaceElevated,
+            surfaceVariant = animElevated,
             onSurfaceVariant = c.textSecondary,
-            outline = c.border,
+            outline = animOutline,
             error = Color(0xFFFB7185),
             onError = Color(0xFF28050E)
         )
@@ -174,9 +176,9 @@ fun OrbitThemeRoot(
             onBackground = c.textPrimary,
             surface = animSurface,
             onSurface = c.textPrimary,
-            surfaceVariant = c.surfaceElevated,
+            surfaceVariant = animElevated,
             onSurfaceVariant = c.textSecondary,
-            outline = c.border,
+            outline = animOutline,
             error = Color(0xFFDC2626),
             onError = Color.White
         )

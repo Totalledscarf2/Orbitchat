@@ -169,7 +169,9 @@ fun FocusedChatWorkspace(
     modifier: Modifier = Modifier,
     onTemporaryChat: () -> Unit = {},
     onTitleSettings: () -> Unit = {},
-    onBranchMessage: (String) -> Unit = {}
+    onBranchMessage: (String) -> Unit = {},
+    pendingDeletionIds: Set<String> = emptySet(),
+    onUndoDeletion: (String) -> Unit = {}
 ) {
     val aes = LocalOrbitAesthetic.current
     val g = LocalOrbitProfile.current.global
@@ -178,11 +180,15 @@ fun FocusedChatWorkspace(
     val listState = rememberLazyListState()
     val sidePad = g.screenPaddingDp.coerceIn(10, 24).dp
 
-    LaunchedEffect(messages.size, uiState.streamingText.length, uiState.isGenerating) {
+    // Do not restart an animated scroll for every streamed token or pull readers away from history.
+    LaunchedEffect(uiState.activeConversationId) {
         val total = messages.size + if (uiState.isGenerating) 1 else 0
-        if (total > 0) {
-            listState.animateScrollToItem(total.coerceAtLeast(1) - 1)
-        }
+        if (total > 0) listState.scrollToItem(total - 1)
+    }
+    LaunchedEffect(messages.size, uiState.isGenerating) {
+        val total = messages.size + if (uiState.isGenerating) 1 else 0
+        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        if (total > 0 && lastVisible >= total - 2) listState.animateScrollToItem(total - 1)
     }
 
     Column(
@@ -192,6 +198,8 @@ fun FocusedChatWorkspace(
             .padding(horizontal = sidePad)
     ) {
         Spacer(Modifier.height(6.dp))
+
+        ConversationUndoBanner(pendingDeletionIds, onUndoDeletion)
 
         // Slim aesthetic header bar — keeps focus on conversation & aesthetic atmosphere
         FocusedChatHeader(
@@ -291,6 +299,14 @@ fun FocusedChatWorkspace(
                     onRegenerate = onRegenerateLast,
                     onEditPrompt = { onBranchMessage(msg.id) }
                 )
+                if (msg.role == "assistant" && msg.modelId.isNotBlank()) {
+                    Text(
+                        msg.modelId,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textSecondary,
+                        modifier = Modifier.padding(start = 8.dp, top = 2.dp)
+                    )
+                }
             }
 
             if (uiState.isGenerating) {
@@ -1527,7 +1543,10 @@ fun FocusedChatHistoryDialog(
     onTogglePin: (IntelligenceConversation) -> Unit,
     onDelete: (String) -> Unit,
     onNewChat: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onDuplicate: (IntelligenceConversation) -> Unit = {},
+    pendingDeletionIds: Set<String> = emptySet(),
+    onUndoDeletion: (String) -> Unit = {}
 ) {
     val aes = LocalOrbitAesthetic.current
     val c = aes.colors
@@ -1559,6 +1578,7 @@ fun FocusedChatHistoryDialog(
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
+                ConversationUndoBanner(pendingDeletionIds, onUndoDeletion)
                 OrbitActionButton(
                     text = "Nueva conversación limpia",
                     icon = Icons.Default.Add,
@@ -1689,6 +1709,15 @@ fun FocusedChatHistoryDialog(
                                             tint = c.textSecondary
                                         )
                                     }
+                                    Box {
+                                        var showActions by remember(conv.id) { mutableStateOf(false) }
+                                        IconButton(onClick = { showActions = true }) {
+                                            Text("⋮", style = MaterialTheme.typography.titleLarge, color = c.textSecondary)
+                                        }
+                                        androidx.compose.material3.DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                                            androidx.compose.material3.DropdownMenuItem(text = { Text("Duplicar conversación") }, onClick = { showActions = false; onDuplicate(conv) })
+                                        }
+                                    }
                                     IconButton(
                                         onClick = { deletingConv = conv },
                                         modifier = Modifier.minimumInteractiveComponentSize()
@@ -1773,5 +1802,15 @@ fun FocusedChatHistoryDialog(
                 }
             }
         )
+    }
+}
+
+@Composable
+internal fun ConversationUndoBanner(pendingIds: Set<String>, onUndo: (String) -> Unit) {
+    AnimatedVisibility(visible = pendingIds.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Conversación eliminada", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+            TextButton(onClick = { pendingIds.forEach(onUndo) }) { Text("Deshacer") }
+        }
     }
 }

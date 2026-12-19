@@ -84,6 +84,10 @@ fun OrbitAccountScreen(
             )
         }
 
+        item {
+            OrbitPolishSettings()
+        }
+
         if (!isSignedIn) {
             item {
                 OrbitPanel(accentColor = c.primary) {
@@ -258,4 +262,45 @@ private fun AccountIntegrationCard(
         Spacer(Modifier.height(4.dp))
         Text(detail, style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
     }
+}
+
+@Composable
+private fun OrbitPolishSettings() {
+    val context = LocalContext.current
+    val c = LocalOrbitAesthetic.current.colors
+    var showChanges by remember { mutableStateOf(false) }
+    var enabled by remember { mutableStateOf(com.example.core.ui.OrbitCompletionNotifications.isEnabled(context)) }
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+        enabled = granted
+        com.example.core.ui.OrbitCompletionNotifications.setEnabled(context, granted)
+    }
+    OrbitPanel(accentColor = c.primary) {
+        Text("Experiencia ORBIT", style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Avisar cuando termine una respuesta en segundo plano", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            androidx.compose.material3.Switch(checked = enabled, onCheckedChange = { checked ->
+                if (checked && android.os.Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    enabled = checked
+                    com.example.core.ui.OrbitCompletionNotifications.setEnabled(context, checked)
+                }
+            })
+        }
+        androidx.compose.material3.TextButton(onClick = { showChanges = true }) { Text("Registro de cambios") }
+    }
+    if (showChanges) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { showChanges = false },
+        title = { Text("Orbit Polish") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Chat · borradores, duplicación, deshacer eliminación y modelo de respuesta.")
+                Text("OpenRouter · precios y capacidades visibles.")
+                Text("Code Studio · ruta, lenguaje, cambios pendientes, tiempo y reintento.")
+                Text("Estilo · restablecimiento de colores, transiciones y navegación recordada.")
+                Text("Android · respuesta lista en segundo plano y feedback háptico.")
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { showChanges = false }) { Text("Cerrar") } }
+    )
 }

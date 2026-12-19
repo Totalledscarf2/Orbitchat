@@ -64,13 +64,13 @@ fun OrbitModelPicker(
                 }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error); TextButton(onClick = { retry++ }) { Text("Reintentar") } }
-                val matches = models.filter { m ->
+                val matches = remember(models, query, filter, capability, favorites, recent, textOnly) { models.filter { m ->
                     val output = m.modalityLabel.substringAfter("->", "")
                     (if (textOnly) output.contains("text", true) else output.contains("text", true) || output.contains("image", true)) &&
                     query.trim().split(Regex("\\s+")).all { m.name.contains(it, true) || m.id.contains(it, true) } &&
                     (filter != "Favoritos" || m.id in favorites) && (filter != "Recientes" || m.id in recent) &&
                     (capability != "Visión" || m.supportsVision) && (capability != "Herramientas" || m.supportsTools)
-                }.sortedWith(compareBy<AiModelDescriptor> { if (filter == "Recientes") recent.indexOf(it.id) else if (it.id in favorites) 0 else 1 }.thenBy { it.name.lowercase() })
+                }.sortedWith(compareBy<AiModelDescriptor> { if (filter == "Recientes") recent.indexOf(it.id) else if (it.id in favorites) 0 else 1 }.thenBy { it.name.lowercase() }) }
                 if (!loading && matches.isEmpty() && error == null) Text("No hay modelos coincidentes.")
                 LazyColumn(Modifier.fillMaxWidth().height(320.dp)) {
                     items(matches.size, key = { matches[it].id }) { index ->
@@ -83,7 +83,19 @@ fun OrbitModelPicker(
                             }.padding(vertical = 8.dp)) {
                                 Text(m.name)
                                 Text(m.id, style = MaterialTheme.typography.bodySmall)
-                                Text(if (m.modalityLabel.substringAfter("->", "").contains("image", true)) "Imagen" else "Texto", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    buildList {
+                                        add(if (m.modalityLabel.substringAfter("->", "").contains("image", true)) "Genera imágenes" else "Texto")
+                                        if (m.supportsVision) add("Visión")
+                                        if (m.supportsTools) add("Herramientas")
+                                        if (m.supportsFiles) add("Archivos")
+                                    }.joinToString(" · "),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                if (m.provider == "openrouter") Text(
+                                    "USD / 1M · Entrada " + priceLabel(m.promptPricePerMillion) + " · Salida " + priceLabel(m.completionPricePerMillion),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
                             }
                             TextButton(onClick = {
                                 favorites = if (m.id in favorites) favorites - m.id else favorites + m.id
@@ -95,4 +107,11 @@ fun OrbitModelPicker(
             }
         }
     }
+}
+
+private fun priceLabel(value: Double): String = when {
+    !value.isFinite() || value < 0.0 -> "—"
+    value == 0.0 -> "0"
+    value < 0.000001 -> "<0.000001"
+    else -> String.format(java.util.Locale.US, "%.6f", value).trimEnd('0').trimEnd('.')
 }

@@ -44,7 +44,9 @@ data class CodeStudioUiState(
     val consoleErrors: List<String> = emptyList(),
     val previewReloadNonce: Int = 0,
     val errorMessage: String? = null,
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val generationStartedAt: Long = 0L,
+    val canRetryGeneration: Boolean = false
 )
 
 class CodeStudioViewModel(
@@ -62,6 +64,26 @@ class CodeStudioViewModel(
     private fun settingsKey(appId: String?) = "$settingsScope:${appId ?: "new"}:"
     private val _uiState = MutableStateFlow(CodeStudioUiState())
     private var generationJob: Job? = null
+    private data class RetryRequest(val appId: String?, val versionTime: Long?, val prompt: String, val aesthetic: AestheticPackage, val state: CodeStudioUiState)
+    private var failedRequest: RetryRequest? = null
+
+    fun retryLastGeneration() {
+        val request = failedRequest ?: return
+        val state = _uiState.value
+        if (state.isGenerating || state.isResolvingModel || state.selectedAppId != request.appId) return
+        val current = savedApps.value.firstOrNull { it.id == request.appId }
+        if (request.appId != null && current?.updatedAtMillis != request.versionTime) {
+            failedRequest = null
+            _uiState.update { it.copy(canRetryGeneration = false, errorMessage = "La aplicación cambió desde el intento anterior. Vuelve a enviar la instrucción.") }
+            return
+        }
+        if (state.selectedModel.id != request.state.selectedModel.id || state.temperature != request.state.temperature || state.maxTokens != request.state.maxTokens || state.inheritActiveAesthetic != request.state.inheritActiveAesthetic) {
+            _uiState.update { it.copy(errorMessage = "Restablece el modelo y los parámetros anteriores para reintentar con el mismo contexto.") }
+            return
+        }
+        if (request.appId == null) createNewApp(request.prompt, request.aesthetic)
+        else iterateOnActiveApp(request.prompt, request.aesthetic)
+    }
     private var modelJob: Job? = null
     private var modelSelectionSequence = 0L
     val uiState: StateFlow<CodeStudioUiState> = _uiState.asStateFlow()
@@ -268,10 +290,14 @@ class CodeStudioViewModel(
             return
         }
 
+        failedRequest = null
+        val retryRequest = RetryRequest(null, null, prompt, activeAesthetic, state)
         generationJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isGenerating = true,
+                    generationStartedAt = android.os.SystemClock.elapsedRealtime(),
+                    canRetryGeneration = false,
                     isCommitting = false,
                     streamingRawOutput = "",
                     generationStage = "Construyendo app con ${model.name}...",
@@ -371,9 +397,11 @@ class CodeStudioViewModel(
                 _uiState.update { it.copy(statusMessage = "Generación cancelada.") }
                 throw e
             } catch (e: Exception) {
+                if (!_uiState.value.isCommitting) failedRequest = retryRequest
                 _uiState.update {
                     it.copy(
                         isGenerating = false,
+                        canRetryGeneration = failedRequest != null,
                         generationStage = null,
                         errorMessage = e.localizedMessage ?: "No se pudo generar la aplicación."
                     )
@@ -399,10 +427,14 @@ class CodeStudioViewModel(
             return
         }
 
+        failedRequest = null
+        val retryRequest = RetryRequest(appId, currentApp.updatedAtMillis, instruction, activeAesthetic, state)
         generationJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isGenerating = true,
+                    generationStartedAt = android.os.SystemClock.elapsedRealtime(),
+                    canRetryGeneration = false,
                     isCommitting = false,
                     streamingRawOutput = "",
                     generationStage = "Aplicando cambio con ${model.name}...",
@@ -490,9 +522,11 @@ class CodeStudioViewModel(
                 _uiState.update { it.copy(statusMessage = "Generación cancelada.") }
                 throw e
             } catch (e: Exception) {
+                if (!_uiState.value.isCommitting) failedRequest = retryRequest
                 _uiState.update {
                     it.copy(
                         isGenerating = false,
+                        canRetryGeneration = failedRequest != null,
                         generationStage = null,
                         errorMessage = e.localizedMessage ?: "No se pudo actualizar la aplicación."
                     )

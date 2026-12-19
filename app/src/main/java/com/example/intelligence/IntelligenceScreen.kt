@@ -115,7 +115,10 @@ fun IntelligenceScreen(
     val integrationStatus by SecretsConfig.statusFlow.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val profile by viewModel.profileState.collectAsStateWithLifecycle()
-    val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val allConversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val pendingDeletions by viewModel.pendingDeletions.collectAsStateWithLifecycle()
+    val undoableDeletions by viewModel.undoableDeletions.collectAsStateWithLifecycle()
+    val conversations = remember(allConversations, pendingDeletions) { allConversations.filterNot { it.id in pendingDeletions } }
     val messages by viewModel.activeMessages.collectAsStateWithLifecycle()
     val models by viewModel.catalogModels.collectAsStateWithLifecycle()
     val searchLogs by viewModel.searchLogs.collectAsStateWithLifecycle()
@@ -134,7 +137,9 @@ fun IntelligenceScreen(
     var showFocusedHistoryDialog by remember { mutableStateOf(false) }
     var showSmartMemoryDialog by remember { mutableStateOf(false) }
     var smartMemoryInitialTab by remember { mutableIntStateOf(0) }
-    var composerText by rememberSaveable { mutableStateOf("") }
+    val composerDrafts by viewModel.composerDrafts.collectAsStateWithLifecycle()
+    val composerText = composerDrafts[uiState.activeConversationId.orEmpty()].orEmpty()
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     BackHandler(enabled = activeMode != IntelligenceMode.FOCUSED_CHAT) {
         activeTab = 0
@@ -191,7 +196,7 @@ fun IntelligenceScreen(
                 smartMemoryCount = smartMemories.size,
                 smartMemoryConfig = smartMemoryConfig,
                 composerText = composerText,
-                onComposerChange = { composerText = it },
+                onComposerChange = viewModel::updateComposerDraft,
                 onAttachImage = {
                     photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
@@ -202,7 +207,8 @@ fun IntelligenceScreen(
                 onRemoveDocument = { viewModel.removeDocumentAttachment(it) },
                 onSend = {
                     val toSend = composerText
-                    composerText = ""
+                    viewModel.updateComposerDraft("")
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                     viewModel.sendMessage(toSend)
                 },
                 onStopGeneration = { viewModel.stopGeneration() },
@@ -212,7 +218,7 @@ fun IntelligenceScreen(
                 onNewChat = { viewModel.startNewConversation() },
                 onTemporaryChat = viewModel::startTemporaryConversation,
                 onTitleSettings = { showTitleSettings = true },
-                onBranchMessage = { id -> viewModel.branchFromMessage(id) { composerText = it } },
+                onBranchMessage = { id -> viewModel.branchFromMessage(id) { viewModel.updateComposerDraft(it) } },
                 onOpenHistory = { showFocusedHistoryDialog = true },
                 onOpenAtelier = onOpenAtelier,
                 onOpenMemoryAndPrompt = {
@@ -224,6 +230,8 @@ fun IntelligenceScreen(
                 onOpenLabMode = { activeMode = IntelligenceMode.LAB },
                 onOpenWorkflows = { activeMode = IntelligenceMode.WORKFLOWS },
                 onClearError = { viewModel.clearError() },
+                pendingDeletionIds = undoableDeletions,
+                onUndoDeletion = viewModel::undoConversationDeletion,
                 modifier = modifier
             )
         }
@@ -431,7 +439,7 @@ fun IntelligenceScreen(
                     settings = settings,
                     messages = messages,
                     composerText = composerText,
-                    onComposerChange = { composerText = it },
+                    onComposerChange = viewModel::updateComposerDraft,
                     onAttachImage = {
                         photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
@@ -442,7 +450,8 @@ fun IntelligenceScreen(
                     onRemoveDocument = { viewModel.removeDocumentAttachment(it) },
                     onSend = {
                         val toSend = composerText
-                        composerText = ""
+                        viewModel.updateComposerDraft("")
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                         viewModel.sendMessage(toSend)
                     },
                     onStopGeneration = { viewModel.stopGeneration() },
@@ -487,6 +496,8 @@ fun IntelligenceScreen(
                     onRenameConversation = viewModel::renameConversation,
                     onTogglePinConversation = viewModel::togglePinConversation,
                     onDeleteConversation = viewModel::deleteConversation,
+                    pendingDeletionIds = undoableDeletions,
+                    onUndoDeletion = viewModel::undoConversationDeletion,
                     accent = accent,
                     modifier = Modifier.weight(1f)
                 )
@@ -506,6 +517,9 @@ fun IntelligenceScreen(
             onRename = viewModel::renameConversation,
             onTogglePin = viewModel::togglePinConversation,
             onDelete = viewModel::deleteConversation,
+            onDuplicate = { conv -> viewModel.duplicateConversation(conv); showFocusedHistoryDialog = false },
+            pendingDeletionIds = undoableDeletions,
+            onUndoDeletion = viewModel::undoConversationDeletion,
             onNewChat = { viewModel.startNewConversation() },
             onDismiss = { showFocusedHistoryDialog = false }
         )
@@ -681,6 +695,7 @@ private fun ChatWorkspace(
                                     }.padding(vertical = 2.dp)
                                 )
                             }
+                            if (!isUser && msg.modelId.isNotBlank()) Text(msg.modelId, style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
                             ChatMessageActionRow(
                                 content = msg.content,
                                 accentColor = accent,
@@ -721,6 +736,7 @@ private fun ChatWorkspace(
                                     )
                                 }
                             }
+                            if (!isUser && msg.modelId.isNotBlank()) Text(msg.modelId, style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
                             ChatMessageActionRow(
                                 content = msg.content,
                                 accentColor = accent,
@@ -781,6 +797,7 @@ private fun ChatWorkspace(
                                     )
                                 }
                             }
+                            if (!isUser && msg.modelId.isNotBlank()) Text(msg.modelId, style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
                             ChatMessageActionRow(
                                 content = msg.content,
                                 accentColor = accent,
@@ -1143,6 +1160,8 @@ private fun HistoryAndTokensTab(
     onRenameConversation: (String, String) -> Unit,
     onTogglePinConversation: (com.example.core.firebase.IntelligenceConversation) -> Unit,
     onDeleteConversation: (String) -> Unit,
+    pendingDeletionIds: Set<String> = emptySet(),
+    onUndoDeletion: (String) -> Unit = {},
     accent: androidx.compose.ui.graphics.Color,
     modifier: Modifier = Modifier
 ) {
@@ -1167,6 +1186,7 @@ private fun HistoryAndTokensTab(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 16.dp)
     ) {
+        if (pendingDeletionIds.isNotEmpty()) item { ConversationUndoBanner(pendingDeletionIds, onUndoDeletion) }
         item {
             OrbitPanel(accentColor = accent) {
                 Text("Saldo de tokens de búsqueda Tavily", style = MaterialTheme.typography.labelSmall, color = accent)

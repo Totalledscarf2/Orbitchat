@@ -71,6 +71,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -212,6 +213,7 @@ fun CodeStudioScreen(
                 onOpenChat = onOpenChat,
                 onOpenLab = onOpenLab,
                 onClearNotices = viewModel::clearNotices,
+                onRetry = viewModel::retryLastGeneration,
                 modifier = Modifier.weight(1f)
             )
         } else {
@@ -239,6 +241,7 @@ fun CodeStudioScreen(
                     exportHtmlLauncher.launch("$safeSlug.html")
                 },
                 onClearNotices = viewModel::clearNotices,
+                onRetry = viewModel::retryLastGeneration,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -312,6 +315,7 @@ private fun CodeStudioHomeContent(
     onOpenChat: () -> Unit,
     onOpenLab: () -> Unit,
     onClearNotices: () -> Unit,
+    onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val aes = LocalOrbitAesthetic.current
@@ -409,6 +413,7 @@ private fun CodeStudioHomeContent(
                 OrbitPanel(accentColor = MaterialTheme.colorScheme.error, contentPadding = PaddingValues(10.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(err, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                        if (uiState.canRetryGeneration) TextButton(onClick = onRetry) { Text("Reintentar") }
                         IconButton(onClick = onClearNotices) {
                             Icon(Icons.Default.Close, contentDescription = "Cerrar error", tint = MaterialTheme.colorScheme.error)
                         }
@@ -526,6 +531,7 @@ private fun CodeStudioHomeContent(
                         style = MaterialTheme.typography.labelSmall,
                         color = accent
                     )
+                    CodeStudioGenerationClock(uiState.generationStartedAt)
                     if (uiState.streamingRawOutput.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -738,6 +744,7 @@ private fun CodeAppWorkspaceContent(
     onRenameApp: (String) -> Unit,
     onExportHtml: () -> Unit,
     onClearNotices: () -> Unit,
+    onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val aes = LocalOrbitAesthetic.current
@@ -839,6 +846,7 @@ private fun CodeAppWorkspaceContent(
             OrbitPanel(accentColor = MaterialTheme.colorScheme.error, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(err, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                    if (uiState.canRetryGeneration) TextButton(onClick = onRetry) { Text("Reintentar") }
                     IconButton(onClick = onClearNotices, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Cerrar error", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                     }
@@ -887,6 +895,7 @@ private fun CodeAppWorkspaceContent(
                 color = accent,
                 modifier = Modifier.padding(top = 3.dp)
             )
+            CodeStudioGenerationClock(uiState.generationStartedAt)
             if (uiState.streamingRawOutput.isNotBlank()) Text(uiState.streamingRawOutput.takeLast(400), maxLines = 4, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = c.textSecondary)
             TextButton(onClick = onStopGeneration, enabled = !uiState.isCommitting) { Text(if (uiState.isCommitting) "Guardando..." else "Detener generación") }
         }
@@ -1142,7 +1151,13 @@ private fun CodeInspectorAndEditorTab(
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("index.html", style = MaterialTheme.typography.labelMedium, color = accent)
+            Text("index.html · HTML / CSS / JS", style = MaterialTheme.typography.labelMedium, color = accent)
+            if (draft.text != htmlCode) Text("● Sin guardar", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+            TextButton(onClick = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Ruta", "index.html"))
+                Toast.makeText(context, "Ruta copiada", Toast.LENGTH_SHORT).show()
+            }) { Text("Copiar ruta") }
             TextButton(onClick = {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("ORBIT App HTML", draft.text))
@@ -1311,3 +1326,15 @@ private fun CodeStudioGenerationSettingsDialog(
     )
 }
 
+@Composable
+private fun CodeStudioGenerationClock(started: Long) {
+    val start = remember(started) { started.takeIf { it > 0L } ?: android.os.SystemClock.elapsedRealtime() }
+    var elapsed by remember { mutableStateOf(0L) }
+    LaunchedEffect(start) {
+        while (true) {
+            elapsed = (android.os.SystemClock.elapsedRealtime() - start).coerceAtLeast(0L) / 1000
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    Text("Tiempo: " + String.format(java.util.Locale.US, "%02d:%02d", elapsed / 60, elapsed % 60), style = MaterialTheme.typography.labelSmall)
+}

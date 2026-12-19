@@ -263,7 +263,8 @@ class OrbitCustomizationViewModel(
                 shadowElevationDp = base.shadowElevationDp,
                 hardShadowOffsetDp = base.hardShadowOffsetDp,
                 glowIntensity = base.glowIntensity,
-                blurTintStrength = base.blurTintStrength
+                blurTintStrength = base.blurTintStrength,
+                wallpaperBlurDp = base.wallpaperBlurDp
             )
         }
         postNotice("Materiales y bordes restablecidos.")

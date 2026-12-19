@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -136,6 +137,14 @@ class IntelligenceViewModel(
     private val container: OrbitContainer,
     private val currentUserId: String?
 ) : ViewModel() {
+
+    private val _composerDrafts = MutableStateFlow<Map<String, String>>(emptyMap())
+    val composerDrafts = _composerDrafts.asStateFlow()
+
+    fun updateComposerDraft(value: String) {
+        val key = _uiState.value.activeConversationId.orEmpty()
+        _composerDrafts.update { drafts -> if (value.isEmpty()) drafts - key else drafts + (key to value) }
+    }
 
     private val titlePrefs = container.appContext.getSharedPreferences("orbit_title_settings", android.content.Context.MODE_PRIVATE)
     private val titleSettingsKey = currentUserId ?: "local_guest"
@@ -399,6 +408,9 @@ class IntelligenceViewModel(
             it.copy(
                 activeConversationId = conversation.id,
                 temporaryChat = false,
+                lastFailedPrompt = null,
+                attachedImages = emptyList(),
+                attachedDocuments = emptyList(),
                 reasoningText = "",
                 selectedModel = matchedModel,
                 temperature = conversation.temperature,
@@ -410,12 +422,14 @@ class IntelligenceViewModel(
 
     fun startTemporaryConversation() {
         if (_uiState.value.isGenerating) return
+        _composerDrafts.update { it - TEMPORARY_CONVERSATION_ID }
         temporaryMessages.value = emptyList()
         _uiState.update { it.copy(activeConversationId = TEMPORARY_CONVERSATION_ID, temporaryChat = true, reasoningText = "", streamingText = "", errorMessage = null, lastFailedPrompt = null, lastMemoryEvent = null, attachedImages = emptyList(), attachedDocuments = emptyList()) }
     }
 
     fun startNewConversation() {
         if (_uiState.value.isGenerating) return
+        _composerDrafts.update { it - TEMPORARY_CONVERSATION_ID }
         temporaryMessages.value = emptyList()
         _uiState.update {
             it.copy(
@@ -430,15 +444,75 @@ class IntelligenceViewModel(
         }
     }
 
+    private val _pendingDeletions = MutableStateFlow<Set<String>>(emptySet())
+    val pendingDeletions = _pendingDeletions.asStateFlow()
+    private val _undoableDeletions = MutableStateFlow<Set<String>>(emptySet())
+    val undoableDeletions = _undoableDeletions.asStateFlow()
+    private val deletionJobs = mutableMapOf<String, Job>()
+
     fun deleteConversation(conversationId: String) {
-        viewModelScope.launch {
-            if (currentUserId.isNullOrBlank()) {
-                container.intelligenceStore.deleteConversation(conversationId)
-            } else {
-                container.firestoreRepo.deleteConversation(conversationId)
+        if (_uiState.value.isGenerating || conversationId in _pendingDeletions.value) return
+        _pendingDeletions.update { it + conversationId }
+        _undoableDeletions.update { it + conversationId }
+        if (_uiState.value.activeConversationId == conversationId) startNewConversation()
+        deletionJobs[conversationId] = viewModelScope.launch {
+            try {
+                kotlinx.coroutines.delay(7000)
+                // Once the grace period expires, no longer advertise Undo.
+                deletionJobs.remove(conversationId)
+                _undoableDeletions.update { it - conversationId }
+                if (currentUserId.isNullOrBlank()) container.intelligenceStore.deleteConversation(conversationId)
+                else container.firestoreRepo.deleteConversation(conversationId).getOrThrow()
+                _composerDrafts.update { it - conversationId }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "No se pudo eliminar la conversación.") }
+            } finally {
+                _pendingDeletions.update { it - conversationId }
+                _undoableDeletions.update { it - conversationId }
+                deletionJobs.remove(conversationId)
             }
-            if (_uiState.value.activeConversationId == conversationId) {
-                _uiState.update { it.copy(activeConversationId = null) }
+        }
+    }
+
+    fun undoConversationDeletion(conversationId: String) {
+        deletionJobs.remove(conversationId)?.cancel()
+    }
+
+    fun duplicateConversation(conversation: IntelligenceConversation) {
+        if (_uiState.value.isGenerating) return
+        viewModelScope.launch {
+            var createdId: String? = null
+            _uiState.update { it.copy(isGenerating = true, pipelineStatus = "Duplicando conversación...", errorMessage = null) }
+            try {
+                val original = if (currentUserId.isNullOrBlank()) {
+                    container.intelligenceStore.allMessagesFlow.first()
+                        .filter { it.first == conversation.id }.map { it.second }
+                } else container.firestoreRepo.observeMessages(currentUserId, conversation.id).first()
+                val title = (conversation.title.take(110) + " (copia)").take(120)
+                val id = if (currentUserId.isNullOrBlank()) {
+                    container.intelligenceStore.createConversation(title, conversation.modelId, conversation.modelName, conversation.provider, conversation.temperature, conversation.maxTokens)
+                } else container.firestoreRepo.createConversation(title, conversation.modelId, conversation.modelName, conversation.provider, conversation.temperature, conversation.maxTokens).getOrThrow()
+                createdId = id
+                for (msg in original) {
+                    if (currentUserId.isNullOrBlank()) container.intelligenceStore.appendMessage(id, msg.role, msg.content, conversation.modelId, conversation.modelName, conversation.provider, msg.searchMode, 0L, msg.sourcesJson, false, 0L, 0.0, responseModelId = msg.modelId)
+                    else container.firestoreRepo.appendMessageAndUpdateConversation(id, msg.role, msg.content, conversation.modelId, conversation.modelName, conversation.provider, msg.searchMode, 0L, msg.sourcesJson, false, 0L, 0.0, responseModelId = msg.modelId).getOrThrow()
+                }
+                val model = catalogModels.value.firstOrNull { it.id == conversation.modelId }
+                _uiState.update { it.copy(activeConversationId = id, temporaryChat = false, selectedModel = model ?: it.selectedModel, temperature = conversation.temperature, maxTokens = conversation.maxTokens.toInt(), lastFailedPrompt = null, attachedImages = emptyList(), attachedDocuments = emptyList()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                createdId?.let { id ->
+                    runCatching {
+                        if (currentUserId.isNullOrBlank()) container.intelligenceStore.deleteConversation(id)
+                        else container.firestoreRepo.deleteConversation(id)
+                    }
+                }
+                _uiState.update { it.copy(errorMessage = e.localizedMessage ?: "No se pudo duplicar la conversación.") }
+            } finally {
+                _uiState.update { it.copy(isGenerating = false, pipelineStatus = null) }
             }
         }
     }
@@ -1079,6 +1153,7 @@ class IntelligenceViewModel(
                 )
             }
 
+            if (!temporary) com.example.core.ui.OrbitCompletionNotifications.postIfBackground(container.appContext)
             if (expectedInitialTitle != null && !temporary) {
                 viewModelScope.launch {
                     try {
