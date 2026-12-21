@@ -75,8 +75,8 @@ class OpenRouterClient(
                 val desc = obj.optString("description", "").take(400)
                 val ctx = obj.optInt("context_length", 8192)
                 val pricing = obj.optJSONObject("pricing")
-                val promptPerTok = pricing?.optString("prompt", "0")?.toDoubleOrNull() ?: 0.0
-                val compPerTok = pricing?.optString("completion", "0")?.toDoubleOrNull() ?: 0.0
+                val promptPerTok = pricing?.optString("prompt", "")?.toDoubleOrNull() ?: -1.0
+                val compPerTok = pricing?.optString("completion", "")?.toDoubleOrNull() ?: -1.0
                 val arch = obj.optJSONObject("architecture")
                 val modality = arch?.optString("modality", "text->text") ?: "text->text"
                 val inputModalities = arch?.optJSONArray("input_modalities")
@@ -321,8 +321,8 @@ class OpenRouterClient(
             firstResponse.content
         }
 
-        val costUsd = (totalPromptTok / 1_000_000.0) * model.promptPricePerMillion +
-            (totalCompTok / 1_000_000.0) * model.completionPricePerMillion
+        val costUsd = (totalPromptTok / 1_000_000.0) * model.promptPricePerMillion.coerceAtLeast(0.0) +
+            (totalCompTok / 1_000_000.0) * model.completionPricePerMillion.coerceAtLeast(0.0)
 
         OpenRouterChatResult(
             content = finalContent.ifBlank { "El modelo no generó texto." },

@@ -128,7 +128,8 @@ class AtelierViewModel(
 
     fun runCreativeCollective(brief: String, modelId: String) = empireOperation {
         require(brief.isNotBlank())
-        val system = "Eres parte del equipo creativo de Atelier. Responde en español con instrucciones concretas de diseño."
+        val system = com.example.core.g5.g5IntegrationPrompt(container.appContext, currentUserId,
+            "Eres parte del equipo creativo de Atelier. Responde en español con instrucciones concretas de diseño.")
         suspend fun ask(prompt: String): String {
             if (modelId.isBlank()) return container.geminiAi.generateTextUnary(prompt, system).take(5000)
             val model = container.openRouterClient.resolveTextModel(modelId)
@@ -978,14 +979,16 @@ class AtelierViewModel(
                         model = model, history = emptyList(), userPrompt = prompt,
                         attachedBitmaps = references, temperature = 0.6, maxTokens = 8192,
                         allowAutonomousTavilyTool = false, canAffordSearchTokens = { false },
-                        onToolStatus = {}, systemPrompt = "Diseñador de Atelier. Devuelve exclusivamente un objeto JSON válido."
+                        onToolStatus = {}, systemPrompt = com.example.core.g5.g5IntegrationPrompt(container.appContext, currentUserId,
+                            "Diseñador de Atelier. Devuelve exclusivamente un objeto JSON válido.")
                     ).content
                     val first = response.indexOf('{')
                     val last = response.lastIndexOf('}')
                     require(first >= 0 && last > first) { "El modelo no devolvió JSON." }
                     JSONObject(response.substring(first, last + 1)).toString()
                 } else container.geminiAi.generateStructuredJson(
-                    prompt = prompt, schema = schema, attachedBitmaps = references, maxTokens = 8192
+                    prompt = com.example.core.g5.g5IntegrationPrompt(container.appContext, currentUserId, prompt),
+                    schema = schema, attachedBitmaps = references, maxTokens = 8192
                 )
                 val parsed = parseSynthesizedPackageJson(
                     jsonStr = jsonStr,

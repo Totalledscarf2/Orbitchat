@@ -133,6 +133,11 @@ fun IntelligenceScreen(
     var activeTab by rememberSaveable { mutableIntStateOf(0) } // 0=Chat, 1=ModelFinder, 2=Compare, 3=History
     var showModelCatalogSheet by remember { mutableStateOf(false) }
     var showG5 by remember { mutableStateOf(false) }
+    var showAscension by remember { mutableStateOf(false) }
+    val g5Settings by viewModel.g5Settings.collectAsStateWithLifecycle()
+    val g5Round by viewModel.g5Round.collectAsStateWithLifecycle()
+    val g5Message by viewModel.g5Message.collectAsStateWithLifecycle()
+    val g5Revision by viewModel.g5Revision.collectAsStateWithLifecycle()
     var choosingG5Base by remember { mutableStateOf(false) }
     val g5Selection by viewModel.g5Selection.collectAsStateWithLifecycle()
     val g5Busy by viewModel.g5Busy.collectAsStateWithLifecycle()
@@ -194,8 +199,12 @@ fun IntelligenceScreen(
     when (activeMode) {
         IntelligenceMode.FOCUSED_CHAT -> {
             Column(modifier) {
-                TextButton(onClick = { showG5 = true }, enabled = !uiState.isGenerating && !g5Busy) {
-                    Text(g5Selection?.let { "Orbit G5 · ${it.profile.name}" } ?: "Orbit G5")
+                Row {
+                    TextButton(onClick = { showG5 = true }, enabled = !uiState.isGenerating && !g5Busy) {
+                        Text(g5Selection?.let { "Orbit G5 · ${it.profile.name}" } ?: "Orbit G5")
+                    }
+                    TextButton(onClick = { viewModel.clearG5Message(); showAscension = true },
+                        enabled = !uiState.isGenerating && !g5Busy) { Text("Ascension") }
                 }
             FocusedChatWorkspace(
                 uiState = uiState,
@@ -534,9 +543,24 @@ fun IntelligenceScreen(
         )
     }
 
+    if (showAscension) {
+        com.example.core.g5.G5AscensionDialog(
+            settings = g5Settings, selection = g5Selection,
+            versions = remember(g5Revision, g5Selection) { viewModel.g5Versions() },
+            usage = remember(g5Revision) { viewModel.g5Usage() },
+            round = g5Round, busy = g5Busy, message = g5Message,
+            onDismiss = { showAscension = false; viewModel.clearG5Message() },
+            onSave = viewModel::saveG5Behavior, onRun = viewModel::runG5Lab,
+            onVote = viewModel::voteG5,
+            onRestore = { instructions -> g5Selection?.let { viewModel.activateG5(it.profile, instructions) } },
+            onImport = viewModel::importG5, onUseLocal = viewModel::useG5Local,
+            onCancelLab = viewModel::cancelG5Lab
+        )
+    }
     if (showG5) {
         com.example.core.g5.G5Dialog(
             selection = g5Selection,
+            profiles = remember(g5Revision) { viewModel.g5Profiles() },
             loadDraft = viewModel::loadG5Draft,
             baseName = uiState.selectedModel.name,
             busy = g5Busy,

@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun G5Dialog(
     selection: G5Selection?,
+    profiles: List<G5Profile> = G5Library.profiles,
     loadDraft: suspend (G5Profile) -> String,
     baseName: String,
     busy: Boolean,
@@ -30,7 +31,7 @@ fun G5Dialog(
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    val companies = listOf("Todas") + G5Library.profiles.map { it.company }.distinct().sorted()
+    val companies = listOf("Todas") + profiles.map { it.company }.distinct().sorted()
     AlertDialog(
         onDismissRequest = { if (!loading && !busy) onDismiss() },
         title = { Text("Orbit G5") },
@@ -53,7 +54,7 @@ fun G5Dialog(
                         }
                     }
                     LazyColumn(Modifier.heightIn(max = 340.dp)) {
-                        items(G5Library.profiles.filter {
+                        items(profiles.filter {
                             (company == "Todas" || it.company == company) &&
                                 (it.name.contains(query, true) || it.company.contains(query, true))
                         }, key = { it.id }) { p ->

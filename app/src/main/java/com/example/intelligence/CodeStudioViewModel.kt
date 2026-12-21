@@ -978,7 +978,9 @@ class CodeStudioViewModel(
         temperature: Double,
         maxTokens: Int
     ): CodeGeneration {
-        val result = executor.execute(OrbitModelRequest(model,systemPrompt,userPrompt,temperature,maxTokens)) { partial ->
+        val result = executor.execute(OrbitModelRequest(model,
+            com.example.core.g5.g5IntegrationPrompt(container.appContext, currentUserId, systemPrompt),
+            userPrompt,temperature,maxTokens)) { partial ->
             _uiState.update { it.copy(streamingRawOutput = partial) }
         }
         return CodeGeneration(result.text,result.resolvedModelId,result.tokens,result.tokensEstimated,result.costUsd,result.elapsedMillis)
