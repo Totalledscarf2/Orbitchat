@@ -605,7 +605,7 @@ class AtelierViewModel(
         val uid = currentUserId?.takeIf { it.isNotBlank() }
         if (uid != null) {
             val remaining = profile.value?.searchTokensRemaining ?: 60L
-            if (remaining < mode.baseCostTokens.toLong()) {
+            if (remaining < mode.maxCostTokens.toLong()) {
                 return TavilyAestheticLookup(
                     sources = emptyList(),
                     webContext = "",
@@ -819,7 +819,11 @@ class AtelierViewModel(
                         "Fuente: ${s.title} (${s.url})\n${s.extractedContent.ifBlank { s.snippet }.take(700)}"
                     }
                 } else {
-                    val lookup = runCatching { fetchTavilyAestheticContext(clean, TavilySearchMode.BUSCA) }
+                    val lookup = runCatching { fetchTavilyAestheticContext(clean, when (creative?.researchCredits ?: 1) {
+                        3 -> TavilySearchMode.EXHAUSTIVO
+                        12 -> TavilySearchMode.INVESTIGACION
+                        else -> TavilySearchMode.BUSCA
+                    }) }
                         .getOrElse { err ->
                             TavilyAestheticLookup(
                                 emptyList(),
