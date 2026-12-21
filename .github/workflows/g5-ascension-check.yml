@@ -2,6 +2,12 @@ name: G5 Ascension verification
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - orbit-g5-ascension
+    paths:
+      - 'app/**'
+      - '.github/workflows/g5-ascension-check.yml'
 
 jobs:
   android:
