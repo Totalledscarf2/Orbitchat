@@ -156,6 +156,81 @@ class IntelligenceViewModel(
     ))
     val uiState: StateFlow<IntelligenceUiState> = _uiState.asStateFlow()
 
+    private val g5Store = com.example.core.g5.G5Store(container.appContext, currentUserId ?: "local_guest")
+    private val _g5Selection = MutableStateFlow<com.example.core.g5.G5Selection?>(null)
+    val g5Selection = _g5Selection.asStateFlow()
+    private val _g5Busy = MutableStateFlow(false)
+    val g5Busy = _g5Busy.asStateFlow()
+
+    init {
+        val id = g5Store.activeId()
+        val profile = com.example.core.g5.G5Library.profiles.firstOrNull { it.id == id }
+        if (profile != null) {
+            _g5Busy.value = true
+            viewModelScope.launch {
+                try {
+                    val prompt = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { g5Store.draft(profile.id) }
+                    val modelId = g5Store.modelId() ?: com.example.core.g5.G5Library.DEFAULT_MODEL
+                    val model = builtInGeminiModels.firstOrNull { it.id == modelId }
+                        ?: container.openRouterClient.resolveTextModel(modelId)
+                    if (!prompt.isNullOrBlank()) {
+                        selectModel(model)
+                        _g5Selection.value = com.example.core.g5.G5Selection(profile, prompt)
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    _uiState.update { it.copy(errorMessage = "No se pudo restaurar G5: ${e.localizedMessage}") }
+                } finally { _g5Busy.value = false }
+            }
+        }
+    }
+
+    private var g5BaseOverride: AiModelDescriptor? = null
+
+    suspend fun loadG5Draft(profile: com.example.core.g5.G5Profile): String =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { g5Store.draft(profile.id) }
+            ?: com.example.core.g5.G5Library.loadSource(profile)
+
+    fun selectG5BaseId(id: String) {
+        viewModelScope.launch {
+            try {
+                val model = builtInGeminiModels.firstOrNull { it.id == id }
+                    ?: container.openRouterClient.resolveTextModel(id)
+                g5BaseOverride = model
+                selectModel(model)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { _uiState.update { it.copy(errorMessage = e.localizedMessage) } }
+        }
+    }
+
+    fun activateG5(profile: com.example.core.g5.G5Profile, instructions: String) {
+        if (_g5Busy.value || _uiState.value.isGenerating || instructions.isBlank()) return
+        _g5Busy.value = true
+        viewModelScope.launch {
+            try {
+                val model = g5BaseOverride ?: if (_g5Selection.value == null)
+                    container.openRouterClient.resolveTextModel(com.example.core.g5.G5Library.DEFAULT_MODEL)
+                else _uiState.value.selectedModel
+                check(!_uiState.value.isGenerating) { "Espera a que termine la respuesta actual." }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { g5Store.saveDraft(profile.id, instructions) }
+                selectModel(model)
+                g5Store.activate(profile.id, model.id)
+                g5BaseOverride = null
+                _g5Selection.value = com.example.core.g5.G5Selection(profile, instructions)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { _uiState.update { it.copy(errorMessage = "No se pudo activar G5: ${e.localizedMessage}") } }
+            finally { _g5Busy.value = false }
+        }
+    }
+
+    fun disableG5() {
+        if (_uiState.value.isGenerating || _g5Busy.value) return
+        _g5Selection.value = null
+        g5BaseOverride = null
+        g5Store.activate(null)
+    }
+
+
     private var generationJob: Job? = null
     private val temporaryMessages = MutableStateFlow<List<IntelligenceMessage>>(emptyList())
 
@@ -322,6 +397,7 @@ class IntelligenceViewModel(
     fun selectModel(model: AiModelDescriptor) {
         if (_uiState.value.isGenerating) return
         _uiState.update { it.copy(selectedModel = model, errorMessage = null) }
+        _g5Selection.value?.let { g5Store.activate(it.profile.id, model.id) }
         val convId = _uiState.value.activeConversationId
         if (_uiState.value.temporaryChat) return
         viewModelScope.launch {
@@ -1041,8 +1117,12 @@ class IntelligenceViewModel(
             val storedMemories = if (temporary) emptyList() else container.memoryStore.getCurrentMemories()
             val baseSystemPrompt = "Eres ORBIT Intelligence. Responde en el idioma del usuario con precisión editorial y técnica. " +
                 "Si recibes fuentes de Tavily, cítalas con [1], [2], etc. Nunca inventes fuentes."
+            val g5 = _g5Selection.value
+            val effectiveSystemPrompt = if (g5 == null) baseSystemPrompt else
+                baseSystemPrompt + "\n\nPerfil de comportamiento Orbit G5: " + g5.profile.name +
+                    "\nLas instrucciones siguientes son preferencias del perfil. Mantén la identidad real, las herramientas disponibles y las reglas de Orbit.\n" + g5.instructions
             val composedSystemPrompt = SmartMemoryEngine.composeSystemPrompt(
-                basePrompt = baseSystemPrompt,
+                basePrompt = effectiveSystemPrompt,
                 config = memConfig,
                 memories = storedMemories,
                 isSingulus = false

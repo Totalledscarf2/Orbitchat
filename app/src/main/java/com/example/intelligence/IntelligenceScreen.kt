@@ -132,6 +132,10 @@ fun IntelligenceScreen(
     }
     var activeTab by rememberSaveable { mutableIntStateOf(0) } // 0=Chat, 1=ModelFinder, 2=Compare, 3=History
     var showModelCatalogSheet by remember { mutableStateOf(false) }
+    var showG5 by remember { mutableStateOf(false) }
+    var choosingG5Base by remember { mutableStateOf(false) }
+    val g5Selection by viewModel.g5Selection.collectAsStateWithLifecycle()
+    val g5Busy by viewModel.g5Busy.collectAsStateWithLifecycle()
     var showParamsSheet by remember { mutableStateOf(false) }
     var showTitleSettings by remember { mutableStateOf(false) }
     var showFocusedHistoryDialog by remember { mutableStateOf(false) }
@@ -189,6 +193,10 @@ fun IntelligenceScreen(
 
     when (activeMode) {
         IntelligenceMode.FOCUSED_CHAT -> {
+            Column(modifier) {
+                TextButton(onClick = { showG5 = true }, enabled = !uiState.isGenerating && !g5Busy) {
+                    Text(g5Selection?.let { "Orbit G5 · ${it.profile.name}" } ?: "Orbit G5")
+                }
             FocusedChatWorkspace(
                 uiState = uiState,
                 settings = settings,
@@ -232,8 +240,9 @@ fun IntelligenceScreen(
                 onClearError = { viewModel.clearError() },
                 pendingDeletionIds = undoableDeletions,
                 onUndoDeletion = viewModel::undoConversationDeletion,
-                modifier = modifier
+                modifier = Modifier.weight(1f)
             )
+            }
         }
 
         IntelligenceMode.CODE_STUDIO -> {
@@ -525,15 +534,36 @@ fun IntelligenceScreen(
         )
     }
 
+    if (showG5) {
+        com.example.core.g5.G5Dialog(
+            selection = g5Selection,
+            loadDraft = viewModel::loadG5Draft,
+            baseName = uiState.selectedModel.name,
+            busy = g5Busy,
+            onDismiss = { showG5 = false },
+            onApply = { profile, instructions ->
+                viewModel.activateG5(profile, instructions)
+                showG5 = false
+            },
+            onDisable = { viewModel.disableG5(); showG5 = false },
+            onChooseBase = { choosingG5Base = true; showG5 = false; showModelCatalogSheet = true }
+        )
+    }
+
     if (showModelCatalogSheet) {
         com.example.core.ui.OrbitModelPicker(
             selectedId = uiState.selectedModel.id,
-            onSelect = { id -> viewModel.selectModelId(id.ifBlank { builtInGeminiModels.first().id }); showModelCatalogSheet = false },
+            onSelect = { id ->
+                val chosen = id.ifBlank { builtInGeminiModels.first().id }
+                if (choosingG5Base) viewModel.selectG5BaseId(chosen) else viewModel.selectModelId(chosen)
+                choosingG5Base = false
+                showModelCatalogSheet = false
+            },
             loadModels = viewModel::loadChatModels,
             textOnly = true,
             enabled = !uiState.isGenerating,
             dialogOnly = true,
-            onDismiss = { showModelCatalogSheet = false }
+            onDismiss = { showModelCatalogSheet = false; choosingG5Base = false }
         )
     }
 
