@@ -199,13 +199,16 @@ fun IntelligenceScreen(
     when (activeMode) {
         IntelligenceMode.FOCUSED_CHAT -> {
             Column(modifier) {
-                Row {
-                    TextButton(onClick = { showG5 = true }, enabled = !uiState.isGenerating && !g5Busy) {
-                        Text(g5Selection?.let { "Orbit G5 · ${it.profile.name}" } ?: "Orbit G5")
-                    }
-                    TextButton(onClick = { viewModel.clearG5Message(); showAscension = true },
-                        enabled = !uiState.isGenerating && !g5Busy) { Text("Ascension") }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OrbitActionButton(g5Selection?.let { "G5 · " + it.profile.name.take(15) } ?: "✦ Orbit G5", onClick = { showG5 = true },
+                        enabled = !uiState.isGenerating && !g5Busy, accent = aes.departmentAccents.intelligence,
+                        modifier = Modifier.weight(1f))
+                    OrbitActionButton("Ascension", onClick = { viewModel.clearG5Message(); showAscension = true },
+                        enabled = !uiState.isGenerating && !g5Busy, accent = aes.departmentAccents.intelligence,
+                        modifier = Modifier.weight(1f))
                 }
+
             FocusedChatWorkspace(
                 uiState = uiState,
                 settings = settings,
