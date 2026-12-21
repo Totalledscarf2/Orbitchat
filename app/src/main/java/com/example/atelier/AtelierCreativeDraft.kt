@@ -13,6 +13,7 @@ data class AtelierCreativeDraft(
     val references: List<String> = emptyList(),
     val modelId: String = "",
     val webResearch: Boolean = false,
+    val researchCredits: Int = 1,
     val conceptArt: Boolean = false
 ) {
     fun edit(next: AestheticPackage): AtelierCreativeDraft {
@@ -37,6 +38,7 @@ data class AtelierCreativeDraft(
         put("references", JSONArray(references))
         put("modelId", modelId)
         put("webResearch", webResearch)
+        put("researchCredits", researchCredits)
         put("conceptArt", conceptArt)
     }.toString()
 
@@ -62,6 +64,7 @@ data class AtelierCreativeDraft(
                     .filter { it.startsWith("file:") }.distinct(),
                 modelId = json.optString("modelId").take(200),
                 webResearch = json.optBoolean("webResearch"),
+                researchCredits = json.optInt("researchCredits", 1).takeIf { it in listOf(1, 3, 12) } ?: 1,
                 conceptArt = json.optBoolean("conceptArt")
             )
         }.getOrNull()
