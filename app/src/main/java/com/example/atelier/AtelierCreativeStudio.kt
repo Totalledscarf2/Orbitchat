@@ -203,6 +203,16 @@ fun AtelierCreativeStudio(
                             if (integrations.tavilyConfigured) viewModel.updateCreative { it.copy(webResearch = v) }
                         }
                         if (!integrations.tavilyConfigured) Text("Tavily requiere una clave en Llaves.", style = MaterialTheme.typography.labelSmall)
+                        if (initial.webResearch) {
+                            Text("Profundidad de investigación")
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(1, 3, 12).forEach { cost ->
+                                    FilterChip(selected = initial.researchCredits == cost,
+                                        onClick = { viewModel.updateCreative { it.copy(researchCredits = cost) } },
+                                        label = { Text("$cost créditos") })
+                                }
+                            }
+                        }
                         RowSwitch("Generar fondo conceptual con Gemini", initial.conceptArt) { v ->
                             viewModel.updateCreative { it.copy(conceptArt = v) }
                         }
@@ -243,6 +253,9 @@ fun AtelierCreativeStudio(
         OrbitColorPickerDialog(title = "Color: $key", initialHex = hex,
             onSelectHex = { chosen -> edit { applyColorKey(it, key, chosen) }; colorTarget = null },
             onDismiss = { colorTarget = null })
+    }
+    androidx.compose.runtime.LaunchedEffect(modelPicker) {
+        if (modelPicker && integrations.openRouterConfigured) viewModel.refreshCreativeModels()
     }
     if (modelPicker) AlertDialog(
         onDismissRequest = { modelPicker = false },
